@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chimrond-Legal | Cabinet Juridique à Tanger</title>
+<style>
+body{font-family:Arial;margin:0;background:#0f1e2e;color:#fff;text-align:center}
+header{padding:40px 20px}
+h1{font-size:32px;color:#d4af37}
+p{color:#ddd;line-height:1.6}
+.btn{display:inline-block;background:#d4af37;color:#000;padding:14px 25px;border-radius:30px;text-decoration:none;font-weight:bold;margin-top:20px}
+.box{background:#fff;color:#000;margin:20px;padding:20px;border-radius:15px;text-align:left}
+.box h3{color:#0f1e2e}
+footer{padding:20px;color:#aaa;font-size:13px}
+input,textarea{width:100%;padding:12px;margin:8px 0;border:1px solid #ddd;border-radius:10px}
+button{background:#0f1e2e;color:#d4af37;padding:14px;width:100%;border:none;border-radius:10px;font-weight:bold}
+</style>
+</head>
+<body>
+<header>
+<h1>CHIMROND-LEGAL</h1>
+<p>Cabinet Juridique & Services Administratifs<br>À Tanger - Maroc</p>
+<a class="btn" href="https://wa.me/212600000000">WhatsApp - Demander un service</a>
+</header>
+<div class="box">
+<h3>Nos Services</h3>
+<p>✅ Création d'entreprise<br>✅ Contrats & Documents juridiques<br>✅ Traduction & Légalisation<br>✅ Suivi de dossiers administratifs</p>
+</div>
+<div class="box">
+<h3>Demander un service</h3>
+<input id="nom" placeholder="Nom complet">
+<input id="tel" placeholder="Téléphone / WhatsApp">
+<textarea id="msg" placeholder="Votre demande..."></textarea>
+<button onclick="envoyer()">Envoyer la demande</button>
+<p id="ok"></p>
+</div>
+<footer>© 2026 Chimrond-Legal - Tanger - Tous droits réservés</footer>
+<script>
+const SUPABASE_URL = "https://xlonrnyphpjvmivxfnxn.supabase.co";
+const SUPABASE_KEY = "sb_publishable_cpGJUDkyu-B20FfQ7GV1SQ_EljVqg6O";
+async function envoyer(){
+let nom=document.getElementById('nom').value;
+let tel=document.getElementById('tel').value;
+let msg=document.getElementById('msg').value;
+if(!nom||!tel){alert('3mer smiya o telephone');return;}
+document.getElementById('ok').innerText='Demande reçue, merci '+nom+' - On va vous contacter';
+}
+</script>
+</body>
+</html>
