@@ -3,92 +3,114 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Comptabilité officielle - Test</title>
+<title>CHIMROND - Comptabilité officielle</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
   * { box-sizing: border-box; }
   body {
     margin: 0;
     font-family: Arial, Helvetica, sans-serif;
-    background: #f3f6f8;
-    color: #17212b;
+    background: #edf2f5;
+    color: #111827;
   }
   header {
-    background: #123c4a;
-    color: white;
-    padding: 18px 16px;
+    background: #0d1b2e;
+    color: #fff;
+    text-align: center;
+    padding: 22px 14px 18px;
   }
   header h1 {
     margin: 0;
-    font-size: 24px;
+    font-size: 34px;
+    letter-spacing: 4px;
+    font-weight: 800;
   }
-  header p {
-    margin: 6px 0 0;
-    opacity: .85;
-    font-size: 14px;
+  header .subtitle {
+    margin-top: 7px;
+    color: #c7d2de;
+    font-size: 15px;
+  }
+  header .connected {
+    margin-top: 7px;
+    font-weight: 800;
+    font-size: 16px;
+    word-break: break-word;
   }
   main {
-    max-width: 1100px;
+    max-width: 980px;
     margin: 0 auto;
-    padding: 16px;
-  }
-  .card {
-    background: white;
-    border-radius: 14px;
-    padding: 18px;
-    margin-bottom: 16px;
-    box-shadow: 0 2px 10px rgba(0,0,0,.07);
+    padding: 14px;
   }
   .hidden { display: none !important; }
+  .card {
+    background: #fff;
+    border-radius: 18px;
+    padding: 18px;
+    margin-bottom: 14px;
+    box-shadow: 0 2px 9px rgba(15, 35, 55, .08);
+  }
+  .card h2 {
+    margin: 0 0 8px;
+    font-size: 24px;
+  }
+  .small {
+    color: #64748b;
+    font-size: 14px;
+    line-height: 1.5;
+  }
   label {
     display: block;
-    font-weight: bold;
-    margin: 14px 0 6px;
+    font-weight: 800;
+    margin: 16px 0 7px;
     font-size: 14px;
   }
   input {
     width: 100%;
-    padding: 12px;
-    border: 1px solid #cbd5dc;
-    border-radius: 9px;
-    font-size: 15px;
-    background: white;
+    padding: 13px;
+    border: 1px solid #cbd5e1;
+    border-radius: 11px;
+    font-size: 16px;
+    background: #fff;
   }
   button {
     border: 0;
-    border-radius: 9px;
-    padding: 12px 16px;
+    border-radius: 12px;
+    padding: 13px 16px;
     font-size: 15px;
-    font-weight: bold;
+    font-weight: 800;
     cursor: pointer;
   }
   .primary {
     width: 100%;
     margin-top: 18px;
     background: #167a5b;
-    color: white;
+    color: #fff;
   }
   .secondary {
     background: #e7eef2;
     color: #123c4a;
   }
   .danger {
-    background: #b3261e;
-    color: white;
+    background: #c62828;
+    color: #fff;
   }
-  .topbar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
+  .actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
     gap: 12px;
-    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .actions button {
+    min-height: 52px;
+    font-size: 17px;
   }
   .status {
-    padding: 10px 12px;
-    border-radius: 9px;
-    margin-top: 14px;
-    font-size: 14px;
     display: none;
+    padding: 13px 14px;
+    border-radius: 14px;
+    margin-bottom: 14px;
+    font-size: 15px;
+    line-height: 1.45;
     white-space: pre-wrap;
   }
   .status.ok {
@@ -101,81 +123,175 @@
     background: #fde8e6;
     color: #8c1d18;
   }
-  .grid {
+  .summary-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    grid-template-columns: 1fr 1fr;
     gap: 12px;
-    margin-bottom: 16px;
+    margin-bottom: 14px;
   }
-  .metric {
-    background: white;
-    border-radius: 14px;
-    padding: 16px;
-    box-shadow: 0 2px 10px rgba(0,0,0,.07);
+  .summary {
+    background: #fff;
+    border-radius: 18px;
+    padding: 15px;
+    box-shadow: 0 2px 9px rgba(15, 35, 55, .08);
+    min-height: 118px;
   }
-  .metric .label {
-    color: #647482;
-    font-size: 13px;
-    font-weight: bold;
+  .summary .label {
+    color: #64748b;
+    font-size: 12px;
+    font-weight: 800;
     text-transform: uppercase;
+    line-height: 1.35;
   }
-  .metric .value {
-    font-size: 28px;
-    font-weight: bold;
-    margin-top: 8px;
-    color: #123c4a;
+  .summary .value {
+    font-size: 30px;
+    font-weight: 900;
+    color: #0d1b2e;
+    margin-top: 9px;
+    word-break: break-word;
   }
-  .metric .sub {
-    color: #647482;
+  .summary .sub {
+    color: #64748b;
     font-size: 13px;
     margin-top: 4px;
   }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 14px;
+  .modules {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
   }
-  th, td {
-    text-align: left;
-    padding: 10px 8px;
-    border-bottom: 1px solid #e5ebef;
-    vertical-align: top;
+  .module {
+    position: relative;
+    background: #fff;
+    border-radius: 20px;
+    padding: 18px 16px 34px;
+    min-height: 158px;
+    box-shadow: 0 2px 9px rgba(15, 35, 55, .08);
+    cursor: pointer;
+    border: 1px solid rgba(15, 35, 55, .04);
   }
-  th {
+  .module:active {
+    transform: scale(.99);
+  }
+  .module .icon {
+    font-size: 30px;
+    line-height: 1;
+    margin-bottom: 12px;
+  }
+  .module h3 {
+    margin: 0;
+    font-size: 22px;
+    line-height: 1.2;
+    color: #111827;
+  }
+  .module p {
+    margin: 8px 0 0;
     color: #526674;
-    font-size: 12px;
-    text-transform: uppercase;
+    font-size: 15px;
+    line-height: 1.35;
   }
-  .empty {
-    color: #647482;
-    padding: 14px 0 4px;
+  .module .arrow {
+    position: absolute;
+    right: 16px;
+    bottom: 12px;
+    color: #94a3b8;
+    font-size: 28px;
+    font-weight: 300;
   }
   .badge {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    background: #168653;
+    color: #fff;
+    border-radius: 999px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 800;
+  }
+  .badge.soon {
+    background: #e2e8f0;
+    color: #475569;
+  }
+  .detail-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .back {
+    background: #0d1b2e;
+    color: #fff;
+    padding: 11px 14px;
+  }
+  .detail-head h2 {
+    margin: 0;
+    font-size: 25px;
+  }
+  .item {
+    background: #fff;
+    border-radius: 16px;
+    padding: 15px;
+    margin-bottom: 11px;
+    box-shadow: 0 2px 8px rgba(15, 35, 55, .07);
+  }
+  .item-top {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    align-items: flex-start;
+  }
+  .item-title {
+    font-size: 18px;
+    font-weight: 900;
+  }
+  .item-sub {
+    color: #64748b;
+    font-size: 14px;
+    margin-top: 5px;
+    line-height: 1.4;
+  }
+  .amount {
+    font-size: 18px;
+    font-weight: 900;
+    white-space: nowrap;
+  }
+  .pill {
     display: inline-block;
-    padding: 3px 8px;
+    margin-top: 9px;
+    padding: 4px 9px;
     border-radius: 999px;
     background: #e7eef2;
+    color: #123c4a;
     font-size: 12px;
-    font-weight: bold;
+    font-weight: 800;
   }
-  .small {
-    color: #647482;
-    font-size: 13px;
-    line-height: 1.5;
+  .empty {
+    background: #fff;
+    border-radius: 16px;
+    padding: 20px 16px;
+    color: #64748b;
+    box-shadow: 0 2px 8px rgba(15, 35, 55, .07);
   }
-  @media (max-width: 640px) {
-    header h1 { font-size: 21px; }
-    main { padding: 10px; }
-    .card { padding: 14px; }
-    table { font-size: 13px; }
-    th, td { padding: 8px 5px; }
+  @media (max-width: 520px) {
+    header h1 { font-size: 30px; }
+    main { padding: 11px; }
+    .modules { gap: 11px; }
+    .module {
+      min-height: 150px;
+      padding: 16px 13px 32px;
+    }
+    .module h3 { font-size: 20px; }
+    .module p { font-size: 14px; }
+    .summary .value { font-size: 26px; }
   }
 </style>
 </head>
 <body>
 <header>
-  <h1>Comptabilité officielle</h1>
-  <p>Factures officielles · Achats officiels · Dépôt officiel</p>
+  <h1>CHIMROND</h1>
+  <div class="subtitle">Comptabilité officielle · Factures, Achats, Dépôt officiel</div>
+  <div id="connectedLine" class="connected hidden"></div>
 </header>
 
 <main>
@@ -213,62 +329,138 @@
   </section>
 
   <section id="app" class="hidden">
-    <div class="card topbar">
-      <div>
-        <b>Connecté au compte officiel</b>
-        <div id="userEmail" class="small"></div>
-      </div>
-      <div>
-        <button class="secondary" onclick="loadData()">Actualiser</button>
-        <button class="danger" onclick="logout()">Déconnexion</button>
-      </div>
+    <div class="actions">
+      <button class="secondary" onclick="loadData()">↻ Actualiser</button>
+      <button class="danger" onclick="logout()">Déconnexion</button>
     </div>
 
     <div id="appStatus" class="status"></div>
 
-    <div class="grid">
-      <div class="metric">
-        <div class="label">Factures officielles</div>
-        <div class="value" id="facturesCount">-</div>
-        <div class="sub">Documents enregistrés</div>
+    <div id="dashboardView">
+      <div class="summary-grid">
+        <div class="summary">
+          <div class="label">Factures officielles</div>
+          <div class="value" id="facturesCount">-</div>
+          <div class="sub">Documents enregistrés</div>
+        </div>
+        <div class="summary">
+          <div class="label">Achats officiels</div>
+          <div class="value" id="achatsCount">-</div>
+          <div class="sub">Factures fournisseurs</div>
+        </div>
+        <div class="summary">
+          <div class="label">Produits en stock officiel</div>
+          <div class="value" id="stockCount">-</div>
+          <div class="sub">Références présentes</div>
+        </div>
+        <div class="summary">
+          <div class="label">Valeur du stock officiel</div>
+          <div class="value" id="stockValue">-</div>
+          <div class="sub">Dirhams HT</div>
+        </div>
       </div>
-      <div class="metric">
-        <div class="label">Achats officiels</div>
-        <div class="value" id="achatsCount">-</div>
-        <div class="sub">Factures fournisseurs</div>
-      </div>
-      <div class="metric">
-        <div class="label">Produits en stock officiel</div>
-        <div class="value" id="stockCount">-</div>
-        <div class="sub">Références présentes</div>
-      </div>
-      <div class="metric">
-        <div class="label">Valeur du stock officiel</div>
-        <div class="value" id="stockValue">-</div>
-        <div class="sub">Dirhams HT</div>
+
+      <div class="modules">
+        <div class="module" onclick="openSection('factures')">
+          <span class="badge">Officiel</span>
+          <div class="icon">🧾</div>
+          <h3>1. Factures officielles</h3>
+          <p>Émission, Avoirs, PDF, Paiements</p>
+          <div class="arrow">›</div>
+        </div>
+
+        <div class="module" onclick="openSection('achats')">
+          <span class="badge">TVA</span>
+          <div class="icon">🛒</div>
+          <h3>2. Achats officiels</h3>
+          <p>Factures fournisseurs, TVA déductible</p>
+          <div class="arrow">›</div>
+        </div>
+
+        <div class="module" onclick="openSection('depot')">
+          <span class="badge">Stock</span>
+          <div class="icon">📦</div>
+          <h3>3. Dépôt officiel</h3>
+          <p>Stock officiel, Mouvements, Valeur</p>
+          <div class="arrow">›</div>
+        </div>
+
+        <div class="module" onclick="soon('Opérations à classer')">
+          <span class="badge soon">À venir</span>
+          <div class="icon">🗂️</div>
+          <h3>4. Opérations à classer</h3>
+          <p>Ventes, Caisse, Dépenses à valider</p>
+          <div class="arrow">›</div>
+        </div>
+
+        <div class="module" onclick="soon('Banque & Rapprochement')">
+          <span class="badge soon">À venir</span>
+          <div class="icon">🏦</div>
+          <h3>5. Banque</h3>
+          <p>Relevé, Rapprochement, Chèques</p>
+          <div class="arrow">›</div>
+        </div>
+
+        <div class="module" onclick="soon('Paie officielle')">
+          <span class="badge soon">À venir</span>
+          <div class="icon">👥</div>
+          <h3>6. Paie officielle</h3>
+          <p>Salariés déclarés, CNSS, AMO, IR</p>
+          <div class="arrow">›</div>
+        </div>
+
+        <div class="module" onclick="soon('Écritures & Journaux')">
+          <span class="badge soon">À venir</span>
+          <div class="icon">📚</div>
+          <h3>7. Écritures</h3>
+          <p>Journaux, Grand livre, Lettrage</p>
+          <div class="arrow">›</div>
+        </div>
+
+        <div class="module" onclick="soon('TVA')">
+          <span class="badge soon">À venir</span>
+          <div class="icon">🧮</div>
+          <h3>8. TVA</h3>
+          <p>Collectée, Déductible, Déclaration</p>
+          <div class="arrow">›</div>
+        </div>
+
+        <div class="module" onclick="soon('Balance & Bilan')">
+          <span class="badge soon">À venir</span>
+          <div class="icon">⚖️</div>
+          <h3>9. Bilan</h3>
+          <p>Balance, CPC, Stock final, Clôture</p>
+          <div class="arrow">›</div>
+        </div>
+
+        <div class="module" onclick="soon('Paramètres officiels')">
+          <span class="badge soon">À venir</span>
+          <div class="icon">⚙️</div>
+          <h3>10. Paramètres</h3>
+          <p>Entreprise, Numérotation, Exercices</p>
+          <div class="arrow">›</div>
+        </div>
       </div>
     </div>
 
-    <section class="card">
-      <h2>Dépôt officiel</h2>
-      <div id="stockList"></div>
-    </section>
-
-    <section class="card">
-      <h2>Dernières factures officielles</h2>
-      <div id="facturesList"></div>
-    </section>
-
-    <section class="card">
-      <h2>Derniers achats officiels</h2>
-      <div id="achatsList"></div>
-    </section>
+    <div id="detailView" class="hidden">
+      <div class="detail-head">
+        <button class="back" onclick="closeSection()">‹ Retour</button>
+        <h2 id="detailTitle"></h2>
+      </div>
+      <div id="detailContent"></div>
+    </div>
   </section>
 </main>
 
 <script>
 let supabaseClient = null;
 let currentUser = null;
+let cache = {
+  factures: [],
+  achats: [],
+  stock: []
+};
 
 const LS_URL = 'chimrond_officiel_supabase_url';
 const LS_KEY = 'chimrond_officiel_supabase_publishable_key';
@@ -317,6 +509,7 @@ function initClient() {
   if (!url || !key) {
     hide('loginCard');
     hide('app');
+    hide('connectedLine');
     show('configCard');
     return false;
   }
@@ -354,6 +547,7 @@ function changeConfig() {
   currentUser = null;
   hide('loginCard');
   hide('app');
+  hide('connectedLine');
   show('configCard');
 }
 
@@ -364,6 +558,7 @@ async function checkSession() {
 
   if (error) {
     hide('app');
+    hide('connectedLine');
     show('loginCard');
     setStatus('loginStatus', error.message, 'error');
     return;
@@ -374,6 +569,7 @@ async function checkSession() {
     await openApp();
   } else {
     hide('app');
+    hide('connectedLine');
     show('loginCard');
   }
 }
@@ -413,6 +609,7 @@ async function logout() {
   }
   currentUser = null;
   hide('app');
+  hide('connectedLine');
   show('loginCard');
 }
 
@@ -420,7 +617,11 @@ async function openApp() {
   hide('configCard');
   hide('loginCard');
   show('app');
-  document.getElementById('userEmail').textContent = currentUser ? currentUser.email : '';
+
+  const line = document.getElementById('connectedLine');
+  line.textContent = 'Connecté : ' + (currentUser ? currentUser.email : '');
+  show('connectedLine');
+
   await loadData();
 }
 
@@ -434,19 +635,19 @@ async function loadData() {
       .from('factures_officielles')
       .select('id, numero, date_facture, client_nom, total_ttc, statut, statut_paiement')
       .order('date_facture', { ascending: false })
-      .limit(20),
+      .limit(50),
 
     supabaseClient
       .from('achats_officiels')
       .select('id, numero_facture_fournisseur, date_facture, fournisseur_nom, total_ttc, statut')
       .order('date_facture', { ascending: false })
-      .limit(20),
+      .limit(50),
 
     supabaseClient
       .from('stock_officiel')
       .select('produit_gestion_id, produit_code, produit_designation, unite, quantite, cump, valeur')
       .order('produit_designation', { ascending: true })
-      .limit(200)
+      .limit(500)
   ]);
 
   const error = facturesRes.error || achatsRes.error || stockRes.error;
@@ -456,124 +657,110 @@ async function loadData() {
     return;
   }
 
-  const factures = facturesRes.data || [];
-  const achats = achatsRes.data || [];
-  const stock = stockRes.data || [];
+  cache.factures = facturesRes.data || [];
+  cache.achats = achatsRes.data || [];
+  cache.stock = stockRes.data || [];
 
-  document.getElementById('facturesCount').textContent = factures.length;
-  document.getElementById('achatsCount').textContent = achats.length;
-  document.getElementById('stockCount').textContent = stock.length;
+  document.getElementById('facturesCount').textContent = cache.factures.length;
+  document.getElementById('achatsCount').textContent = cache.achats.length;
+  document.getElementById('stockCount').textContent = cache.stock.length;
   document.getElementById('stockValue').textContent =
-    money(stock.reduce((sum, item) => sum + Number(item.valeur || 0), 0));
-
-  renderStock(stock);
-  renderFactures(factures);
-  renderAchats(achats);
+    money(cache.stock.reduce((sum, item) => sum + Number(item.valeur || 0), 0));
 
   setStatus('appStatus', 'Connexion officielle réussie. Les tableaux sont lisibles.', 'ok');
 }
 
-function renderStock(stock) {
-  const el = document.getElementById('stockList');
+function soon(name) {
+  setStatus('appStatus', name + ' : section en préparation. On la construira étape par étape.', 'ok');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
 
-  if (!stock.length) {
-    el.innerHTML = '<div class="empty">Aucun produit dans le dépôt officiel pour le moment.</div>';
-    return;
+function openSection(section) {
+  hide('dashboardView');
+  show('detailView');
+
+  const title = document.getElementById('detailTitle');
+  const content = document.getElementById('detailContent');
+
+  if (section === 'factures') {
+    title.textContent = 'Factures officielles';
+    content.innerHTML = renderFactures(cache.factures);
+  } else if (section === 'achats') {
+    title.textContent = 'Achats officiels';
+    content.innerHTML = renderAchats(cache.achats);
+  } else if (section === 'depot') {
+    title.textContent = 'Dépôt officiel';
+    content.innerHTML = renderStock(cache.stock);
   }
 
-  el.innerHTML = `
-    <table>
-      <thead>
-        <tr>
-          <th>Produit</th>
-          <th>Quantité</th>
-          <th>CUMP</th>
-          <th>Valeur</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${stock.map(item => `
-          <tr>
-            <td>
-              <b>${escapeHtml(item.produit_designation)}</b>
-              <div class="small">${escapeHtml(item.produit_code || '')}</div>
-            </td>
-            <td>${qty(item.quantite)} ${escapeHtml(item.unite || '')}</td>
-            <td>${money(item.cump)}</td>
-            <td><b>${money(item.valeur)}</b></td>
-          </tr>
-        `).join('')}
-      </tbody>
-    </table>
-  `;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function closeSection() {
+  hide('detailView');
+  show('dashboardView');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function renderStock(stock) {
+  if (!stock.length) {
+    return '<div class="empty">Aucun produit dans le dépôt officiel pour le moment.</div>';
+  }
+
+  return stock.map(item => `
+    <div class="item">
+      <div class="item-top">
+        <div>
+          <div class="item-title">${escapeHtml(item.produit_designation)}</div>
+          <div class="item-sub">${escapeHtml(item.produit_code || '')}</div>
+          <div class="item-sub">Quantité : <b>${qty(item.quantite)} ${escapeHtml(item.unite || '')}</b></div>
+          <div class="item-sub">CUMP : ${money(item.cump)} DH</div>
+        </div>
+        <div class="amount">${money(item.valeur)} DH</div>
+      </div>
+    </div>
+  `).join('');
 }
 
 function renderFactures(factures) {
-  const el = document.getElementById('facturesList');
-
   if (!factures.length) {
-    el.innerHTML = '<div class="empty">Aucune facture officielle pour le moment.</div>';
-    return;
+    return '<div class="empty">Aucune facture officielle pour le moment.</div>';
   }
 
-  el.innerHTML = `
-    <table>
-      <thead>
-        <tr>
-          <th>Numéro</th>
-          <th>Date</th>
-          <th>Client</th>
-          <th>Total TTC</th>
-          <th>Statut</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${factures.map(item => `
-          <tr>
-            <td><b>${escapeHtml(item.numero || 'Brouillon')}</b></td>
-            <td>${escapeHtml(item.date_facture || '')}</td>
-            <td>${escapeHtml(item.client_nom || '')}</td>
-            <td><b>${money(item.total_ttc)}</b></td>
-            <td><span class="badge">${escapeHtml(item.statut || '')}</span></td>
-          </tr>
-        `).join('')}
-      </tbody>
-    </table>
-  `;
+  return factures.map(item => `
+    <div class="item">
+      <div class="item-top">
+        <div>
+          <div class="item-title">${escapeHtml(item.numero || 'Brouillon')}</div>
+          <div class="item-sub">${escapeHtml(item.client_nom || '')}</div>
+          <div class="item-sub">${escapeHtml(item.date_facture || '')}</div>
+          <span class="pill">${escapeHtml(item.statut || '')}</span>
+          <span class="pill">${escapeHtml(item.statut_paiement || '')}</span>
+        </div>
+        <div class="amount">${money(item.total_ttc)} DH</div>
+      </div>
+    </div>
+  `).join('');
 }
 
 function renderAchats(achats) {
-  const el = document.getElementById('achatsList');
-
   if (!achats.length) {
-    el.innerHTML = '<div class="empty">Aucun achat officiel pour le moment.</div>';
-    return;
+    return '<div class="empty">Aucun achat officiel pour le moment.</div>';
   }
 
-  el.innerHTML = `
-    <table>
-      <thead>
-        <tr>
-          <th>Facture fournisseur</th>
-          <th>Date</th>
-          <th>Fournisseur</th>
-          <th>Total TTC</th>
-          <th>Statut</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${achats.map(item => `
-          <tr>
-            <td><b>${escapeHtml(item.numero_facture_fournisseur || '')}</b></td>
-            <td>${escapeHtml(item.date_facture || '')}</td>
-            <td>${escapeHtml(item.fournisseur_nom || '')}</td>
-            <td><b>${money(item.total_ttc)}</b></td>
-            <td><span class="badge">${escapeHtml(item.statut || '')}</span></td>
-          </tr>
-        `).join('')}
-      </tbody>
-    </table>
-  `;
+  return achats.map(item => `
+    <div class="item">
+      <div class="item-top">
+        <div>
+          <div class="item-title">${escapeHtml(item.numero_facture_fournisseur || '')}</div>
+          <div class="item-sub">${escapeHtml(item.fournisseur_nom || '')}</div>
+          <div class="item-sub">${escapeHtml(item.date_facture || '')}</div>
+          <span class="pill">${escapeHtml(item.statut || '')}</span>
+        </div>
+        <div class="amount">${money(item.total_ttc)} DH</div>
+      </div>
+    </div>
+  `).join('');
 }
 
 document.addEventListener('keydown', function(event) {
