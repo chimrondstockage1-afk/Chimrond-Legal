@@ -838,7 +838,7 @@ function renderSaisie(){
     '<div><label>Téléphone</label><input id="tTel" style="width:100%"></div>' +
     '<div class="full"><label>Adresse</label><input id="tAdresse" style="width:100%"></div>' +
     '<div><label>Email</label><input id="tEmail" type="email" style="width:100%"></div>' +
-    '<div><label>Délai paiement (jours)</label><input id="tDelai" type="number" min="0" style="width:100%"></div>' +
+    '<div><label>Délai paiement (jours)</label><input id="tDelai" type="number" min="0" value="30" style="width:100%"></div>' +
     '</div><button class="btn" onclick="saveTiers()" style="width:100%;padding:12px;margin-top:8px">Ajouter le tiers</button>' +
 
     '<h3 id="nouveauCompte" style="margin-top:26px">Nouveau compte (plan comptable)</h3><div id="compteMsg"></div>' +
@@ -933,7 +933,7 @@ async function saveTiers(){
       ville:$('tVille').value.trim() || null,
       telephone:$('tTel').value.trim() || null,
       email:$('tEmail').value.trim() || null,
-      delai_paiement_jours:$('tDelai').value ? parseInt($('tDelai').value,10) : null,
+      delai_paiement_jours:$('tDelai').value ? parseInt($('tDelai').value,10) : 30,
       compte_client_id:$('tCompteClient').value || null,
       compte_fournisseur_id:$('tCompteFournisseur').value || null,
       actif:true
