@@ -88,6 +88,7 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
 
     <nav class="noprint">
       <button data-tab="dashboard" class="active" onclick="showTab('dashboard',this)">Tableau de bord</button>
+      <button data-tab="saisie" onclick="showTab('saisie',this)">✎ Saisie</button>
       <button data-tab="journal" onclick="showTab('journal',this)">Journal</button>
       <button data-tab="grandlivre" onclick="showTab('grandlivre',this)">Grand Livre</button>
       <button data-tab="balance" onclick="showTab('balance',this)">Balance</button>
@@ -108,6 +109,7 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
     </section>
 
     <section id="tab-dashboard" class="tab card"></section>
+    <section id="tab-saisie" class="tab card hidden"></section>
     <section id="tab-journal" class="tab card hidden"></section>
     <section id="tab-grandlivre" class="tab card hidden"></section>
     <section id="tab-balance" class="tab card hidden"></section>
@@ -234,6 +236,7 @@ async function loadAll(){
   });
   fillExercices();
   renderAll();
+  renderSaisie();
   const nbErr = Object.keys(ERRORS).length;
   setSync((nbErr ? 'Connecté avec ' + nbErr + ' table(s) en erreur • ' : 'En ligne • ') +
     new Date().toLocaleString('fr-FR') + ' • ' + (SESSION.email || ''));
@@ -343,7 +346,7 @@ function renderJournal(){
   ecs.forEach(e=>{
     body.push('<tr class="ecriture"><td>'+dfr(e.date_ecriture)+'</td><td>'+esc(journalLabel(e.journal_id))+'</td><td>'+
       esc(e.numero||'')+'</td><td>'+esc(e.reference_piece||'')+'</td><td colspan="3">'+esc(e.libelle||'')+
-      (e.statut?' <span class="badge">'+esc(e.statut)+'</span>':'')+'</td><td></td><td></td></tr>');
+      (e.statut?' <span class="badge">'+esc(e.statut)+'</span>':'')+'</td><td></td><td><button class="btnR noprint" style="padding:4px 9px" onclick="deleteEcriture(\''+esc(e.id)+'\')">Supprimer</button></td></tr>');
     linesOf(e.id).forEach(l=>{
       td+=num(l.debit); tc+=num(l.credit);
       body.push('<tr><td></td><td></td><td></td><td></td><td>'+esc(compteLabel(l.compte_id))+'</td><td>'+
@@ -467,6 +470,210 @@ function renderDeclarations(){
     '<h3>État de salaire</h3><p class="muted">Lignes des comptes 617, 443 et 444 dans la période choisie.</p>'+
     table([['Date'],['Compte'],['Libellé'],['Débit',1],['Crédit',1]], salBody);
 }
+
+async function apiWrite(method, table, body, query){
+  const c = config();
+  const url = c.url + '/rest/v1/' + table + (query ? '?' + query : '');
+  const r = await fetch(url, {
+    method: method,
+    headers:{
+      'apikey':c.key,
+      'Authorization':'Bearer ' + SESSION.access_token,
+      'Content-Type':'application/json',
+      'Prefer':'return=representation'
+    },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const j = await r.json().catch(()=>null);
+  if(!r.ok) throw new Error((j && (j.message || j.hint || j.details)) || ('Erreur ' + r.status));
+  return j;
+}
+function compteOptions(){
+  return rows('compta_comptes').slice()
+    .sort((a,b)=>String(a.code).localeCompare(String(b.code)))
+    .map(c=>'<option value="'+esc(c.id)+'">'+esc(c.code+' — '+c.libelle)+'</option>').join('');
+}
+function tiersOptions(){
+  return rows('compta_tiers').slice()
+    .sort((a,b)=>String(a.nom).localeCompare(String(b.nom)))
+    .map(t=>'<option value="'+esc(t.id)+'">'+esc(t.nom+(t.type?' ('+t.type+')':''))+'</option>').join('');
+}
+function ligneSaisieHtml(){
+  return '<div class="ligneSaisie card" style="margin:0 0 8px;background:#f8fafc">' +
+    '<div class="grid2">' +
+    '<div class="full"><label>Compte</label><select class="lsCompte" style="width:100%"><option value="">— Choisir un compte —</option>'+compteOptions()+'</select></div>' +
+    '<div><label>Tiers (si compte client/fournisseur)</label><select class="lsTiers" style="width:100%"><option value="">— Aucun —</option>'+tiersOptions()+'</select></div>' +
+    '<div><label>Libellé ligne</label><input class="lsLibelle" style="width:100%"></div>' +
+    '<div><label>Débit</label><input class="lsDebit" type="number" step="0.01" min="0" inputmode="decimal" style="width:100%" oninput="calcSaisie()"></div>' +
+    '<div><label>Crédit</label><input class="lsCredit" type="number" step="0.01" min="0" inputmode="decimal" style="width:100%" oninput="calcSaisie()"></div>' +
+    '</div><button class="btn2 noprint" style="margin-top:8px" onclick="this.closest(\'.ligneSaisie\').remove();calcSaisie()">Retirer la ligne</button></div>';
+}
+function addLigneSaisie(){
+  $('lignesSaisie').insertAdjacentHTML('beforeend', ligneSaisieHtml());
+  calcSaisie();
+}
+function calcSaisie(){
+  let td=0, tc=0;
+  document.querySelectorAll('.lsDebit').forEach(i=>td+=num(i.value));
+  document.querySelectorAll('.lsCredit').forEach(i=>tc+=num(i.value));
+  const diff = Math.round((td-tc)*100)/100;
+  if($('saisieTotaux')){
+    $('saisieTotaux').innerHTML = '<b>Débit : '+fmt(td)+'</b> &nbsp; <b>Crédit : '+fmt(tc)+'</b> &nbsp; ' +
+      (diff===0 && td>0 ? '<span class="badge" style="background:#dcfce7;color:#14532d">Équilibrée ✓</span>'
+                        : '<span class="badge" style="background:#fee2e2;color:#7f1d1d">Différence : '+fmt(diff)+'</span>');
+  }
+  return {td, tc, diff};
+}
+function renderSaisie(){
+  const ex = rows('compta_exercices').slice().sort((a,b)=>num(b.annee)-num(a.annee));
+  const jr = rows('compta_journaux').slice().sort((a,b)=>String(a.code).localeCompare(String(b.code)));
+  const exSel = $('fExercice').value;
+  const exObj = ex.find(e=>String(e.id)===exSel) || ex[0];
+  const dateDef = exObj && exObj.date_debut ? String(exObj.date_debut).slice(0,10) : new Date().toISOString().slice(0,10);
+  const typesCompte = distinct('compta_comptes','type');
+  $('tab-saisie').innerHTML =
+    '<h2>Saisie d\'écriture</h2><div id="saisieMsg"></div>' +
+    '<div class="grid2">' +
+    '<div><label>Exercice</label><select id="sExercice" style="width:100%">'+
+      ex.map(e=>'<option value="'+esc(e.id)+'"'+(exObj&&String(e.id)===String(exObj.id)?' selected':'')+'>'+esc(e.annee)+'</option>').join('')+'</select></div>' +
+    '<div><label>Journal</label><select id="sJournal" style="width:100%">'+
+      jr.map(j=>'<option value="'+esc(j.id)+'">'+esc(j.code+' — '+j.libelle)+'</option>').join('')+'</select></div>' +
+    '<div><label>Date</label><input id="sDate" type="date" value="'+esc(dateDef)+'" style="width:100%"></div>' +
+    '<div><label>Référence pièce</label><input id="sRef" style="width:100%" placeholder="Ex : FAC-2026-001"></div>' +
+    '<div class="full"><label>Libellé</label><input id="sLibelle" style="width:100%" placeholder="Libellé de l\'écriture"></div>' +
+    '</div>' +
+    '<h3>Lignes</h3><div id="lignesSaisie"></div>' +
+    '<button class="btn2" onclick="addLigneSaisie()">+ Ajouter une ligne</button>' +
+    '<p id="saisieTotaux" style="margin:12px 0"></p>' +
+    '<button class="btnG" id="btnSaveEcriture" onclick="saveEcriture()" style="width:100%;padding:13px">Enregistrer l\'écriture</button>' +
+
+    '<h3 style="margin-top:26px">Nouveau tiers</h3><div id="tiersMsg"></div>' +
+    '<div class="grid2">' +
+    '<div><label>Type</label><select id="tType" style="width:100%"><option value="client">Client</option><option value="fournisseur">Fournisseur</option><option value="client_fournisseur">Client et fournisseur</option><option value="autre">Autre</option></select></div>' +
+    '<div><label>Nom *</label><input id="tNom" style="width:100%"></div>' +
+    '<div><label>ICE</label><input id="tIce" style="width:100%"></div>' +
+    '<div><label>Identifiant fiscal</label><input id="tIf" style="width:100%"></div>' +
+    '<div><label>RC</label><input id="tRc" style="width:100%"></div>' +
+    '<div><label>Taxe professionnelle</label><input id="tTp" style="width:100%"></div>' +
+    '<div><label>Ville</label><input id="tVille" style="width:100%"></div>' +
+    '<div><label>Téléphone</label><input id="tTel" style="width:100%"></div>' +
+    '<div class="full"><label>Adresse</label><input id="tAdresse" style="width:100%"></div>' +
+    '<div><label>Email</label><input id="tEmail" type="email" style="width:100%"></div>' +
+    '<div><label>Délai paiement (jours)</label><input id="tDelai" type="number" min="0" style="width:100%"></div>' +
+    '</div><button class="btn" onclick="saveTiers()" style="width:100%;padding:12px;margin-top:8px">Ajouter le tiers</button>' +
+
+    '<h3 style="margin-top:26px">Nouveau compte</h3><div id="compteMsg"></div>' +
+    '<div class="grid2">' +
+    '<div><label>Code *</label><input id="cCode" style="width:100%" placeholder="Ex : 34210001"></div>' +
+    '<div><label>Type</label><select id="cType" style="width:100%">'+
+      (typesCompte.length ? typesCompte.map(t=>'<option value="'+esc(t)+'">'+esc(t)+'</option>').join('') : '<option value="">—</option>')+
+      '</select></div>' +
+    '<div class="full"><label>Libellé *</label><input id="cLibelle" style="width:100%"></div>' +
+    '<div class="full"><label><input type="checkbox" id="cTiers" style="min-width:0"> Compte de tiers</label></div>' +
+    '</div><button class="btn" onclick="saveCompte()" style="width:100%;padding:12px;margin-top:8px">Ajouter le compte</button>';
+  addLigneSaisie(); addLigneSaisie();
+}
+async function saveEcriture(){
+  const btn=$('btnSaveEcriture');
+  const lignes=[];
+  document.querySelectorAll('.ligneSaisie').forEach((el,i)=>{
+    const compte=el.querySelector('.lsCompte').value;
+    const debit=num(el.querySelector('.lsDebit').value);
+    const credit=num(el.querySelector('.lsCredit').value);
+    if(!compte && !debit && !credit) return;
+    lignes.push({
+      ordre:i+1, compte_id:compte || null,
+      tiers_id:el.querySelector('.lsTiers').value || null,
+      libelle:el.querySelector('.lsLibelle').value.trim() || $('sLibelle').value.trim(),
+      reference_piece:$('sRef').value.trim() || null,
+      debit:debit, credit:credit
+    });
+  });
+  const {td,tc,diff}=calcSaisie();
+  const err =
+    !$('sExercice').value ? 'Choisissez un exercice.' :
+    !$('sJournal').value ? 'Choisissez un journal.' :
+    !$('sDate').value ? 'Entrez la date.' :
+    !$('sLibelle').value.trim() ? 'Entrez le libellé.' :
+    lignes.length<2 ? 'Il faut au moins deux lignes.' :
+    lignes.some(l=>!l.compte_id) ? 'Chaque ligne doit avoir un compte.' :
+    lignes.some(l=>(l.debit>0)===(l.credit>0)) ? 'Chaque ligne : débit OU crédit, pas les deux.' :
+    diff!==0 || td<=0 ? 'Écriture non équilibrée : différence '+fmt(diff) : '';
+  if(err){ msg('saisieMsg',err,'err'); return; }
+  btn.disabled=true; btn.textContent='Enregistrement...';
+  let created=null;
+  try{
+    const res=await apiWrite('POST','compta_ecritures',{
+      exercice_id:$('sExercice').value,
+      journal_id:$('sJournal').value,
+      date_ecriture:$('sDate').value,
+      date_piece:$('sDate').value,
+      reference_piece:$('sRef').value.trim() || null,
+      libelle:$('sLibelle').value.trim()
+    });
+    created=Array.isArray(res)?res[0]:res;
+    if(!created || !created.id) throw new Error('Écriture créée sans id retourné.');
+    await apiWrite('POST','compta_ecriture_lignes',
+      lignes.map(l=>Object.assign({ecriture_id:created.id},l)));
+    await loadAll();
+    showTab('journal', document.querySelector('nav button[data-tab="journal"]'));
+    msg('appMsg','Écriture enregistrée : '+fmt(td)+' / '+fmt(tc),'ok');
+  }catch(e){
+    if(created && created.id){
+      try{ await apiWrite('DELETE','compta_ecritures',null,'id=eq.'+encodeURIComponent(created.id)); }catch(_){}
+    }
+    msg('saisieMsg',e.message,'err');
+    btn.disabled=false; btn.textContent='Enregistrer l\'écriture';
+  }
+}
+async function deleteEcriture(id){
+  if(!confirm('Supprimer cette écriture et ses lignes ?')) return;
+  try{
+    await apiWrite('DELETE','compta_ecriture_lignes',null,'ecriture_id=eq.'+encodeURIComponent(id));
+    await apiWrite('DELETE','compta_ecritures',null,'id=eq.'+encodeURIComponent(id));
+    await loadAll();
+    msg('appMsg','Écriture supprimée.','ok');
+  }catch(e){ msg('appMsg',e.message,'err'); }
+}
+async function saveTiers(){
+  if(!$('tNom').value.trim()){ msg('tiersMsg','Entrez le nom du tiers.','err'); return; }
+  try{
+    await apiWrite('POST','compta_tiers',{
+      type:$('tType').value,
+      nom:$('tNom').value.trim(),
+      ice:$('tIce').value.trim() || null,
+      identifiant_fiscal:$('tIf').value.trim() || null,
+      rc:$('tRc').value.trim() || null,
+      taxe_professionnelle:$('tTp').value.trim() || null,
+      adresse:$('tAdresse').value.trim() || null,
+      ville:$('tVille').value.trim() || null,
+      telephone:$('tTel').value.trim() || null,
+      email:$('tEmail').value.trim() || null,
+      delai_paiement_jours:$('tDelai').value ? parseInt($('tDelai').value,10) : null,
+      actif:true
+    });
+    await loadAll();
+    showTab('tiers', document.querySelector('nav button[data-tab="tiers"]'));
+    msg('appMsg','Tiers ajouté.','ok');
+  }catch(e){ msg('tiersMsg',e.message,'err'); }
+}
+async function saveCompte(){
+  const code=$('cCode').value.trim(), libelle=$('cLibelle').value.trim();
+  if(!code || !libelle){ msg('compteMsg','Entrez le code et le libellé.','err'); return; }
+  try{
+    await apiWrite('POST','compta_comptes',{
+      code:code, libelle:libelle,
+      classe:parseInt(code.charAt(0),10) || null,
+      type:$('cType').value || null,
+      est_compte_tiers:$('cTiers').checked,
+      actif:true
+    });
+    await loadAll();
+    showTab('plan', document.querySelector('nav button[data-tab="plan"]'));
+    msg('appMsg','Compte ajouté.','ok');
+  }catch(e){ msg('compteMsg',e.message,'err'); }
+}
+
 function renderAll(){
   if(!SESSION) return;
   renderCards(); renderDashboard(); renderJournal(); renderGrandLivre();
