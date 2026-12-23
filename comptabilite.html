@@ -428,11 +428,21 @@ function renderPlan(){
 function renderTiers(){
   const q=searchText();
   const list=rows('compta_tiers').filter(t=>!q || [t.nom,t.ice,t.identifiant_fiscal,t.ville,t.type].join(' ').toLowerCase().includes(q));
-  $('tab-tiers').innerHTML='<h2>Tiers</h2><p class="muted">'+list.length+' tiers</p>'+
-    table([['Type'],['Nom'],['ICE'],['IF'],['RC'],['Ville'],['Téléphone'],['Délai (j)',1],['Actif']],
-      list.map(t=>'<tr><td><span class="badge">'+esc(t.type||'')+'</span></td><td><b>'+esc(t.nom)+'</b></td><td>'+esc(t.ice||'')+
-        '</td><td>'+esc(t.identifiant_fiscal||'')+'</td><td>'+esc(t.rc||'')+'</td><td>'+esc(t.ville||'')+'</td><td>'+esc(t.telephone||'')+
-        '</td><td class="num">'+esc(t.delai_paiement_jours??'')+'</td><td>'+(t.actif===false?'Non':'Oui')+'</td></tr>'));
+  $('tab-tiers').innerHTML='<h2>Tiers</h2><p class="muted">'+list.length+' tiers • Nouveau tiers : dans Saisie, en bas</p>'+
+    table([['Type'],['Nom'],['ICE'],['Ville'],['Compte client'],['Compte fournisseur'],['']],
+      list.map(t=>'<tr><td><span class="badge">'+esc(t.type||'')+'</span></td><td><b>'+esc(t.nom)+'</b>'+
+        (t.telephone?'<div class="small">'+esc(t.telephone)+'</div>':'')+'</td><td>'+esc(t.ice||'')+
+        '</td><td>'+esc(t.ville||'')+'</td><td>'+esc(compteLabel(t.compte_client_id))+'</td><td>'+esc(compteLabel(t.compte_fournisseur_id))+'</td>'+
+        '<td><button class="btnR noprint" style="padding:5px 10px" onclick="deleteTiers(\''+esc(t.id)+'\')">Supprimer</button></td></tr>'));
+}
+async function deleteTiers(id){
+  if(!confirm('Supprimer ce tiers ?')) return;
+  try{
+    await apiWrite('DELETE','compta_tiers',null,'id=eq.'+encodeURIComponent(id));
+    await loadAll();
+    showTab('tiers', document.querySelector('nav button[data-tab="tiers"]'));
+    msg('appMsg','Tiers supprimé.','ok');
+  }catch(e){ msg('appMsg',e.message,'err'); }
 }
 
 function docTypeLabel(t){
@@ -531,7 +541,7 @@ function renderDocuments(){
       tiers.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.nom+(t.type?' ('+t.type+')':''))+'</option>').join('')+'</select></div>' +
     '<div><label>Référence externe</label><input id="dRef" style="width:100%" placeholder="N° facture fournisseur / Sage"></div>' +
     '<div><label>Notes</label><input id="dNotes" style="width:100%"></div>' +
-    '<div class="full"><label><input type="checkbox" id="dTimbre" style="min-width:0" onchange="calcDocument()"> Droit de timbre 0,25% (paiement espèces)</label></div>' +
+    '<div class="full"><label><input type="checkbox" id="dTimbre" style="min-width:0;width:auto" onchange="calcDocument()"> Droit de timbre 0,25% (paiement espèces)</label></div>' +
     '</div>' +
     '<h3>Lignes</h3><div id="lignesDoc"></div>' +
     '<button class="btn2" onclick="addLigneDoc()">+ Ajouter une ligne</button>' +
@@ -789,6 +799,10 @@ function renderSaisie(){
   const exObj = ex.find(e=>String(e.id)===exSel) || ex[0];
   const dateDef = exObj && exObj.date_debut ? String(exObj.date_debut).slice(0,10) : new Date().toISOString().slice(0,10);
   const typesCompte = distinct('compta_comptes','type');
+  const comptesTiers = rows('compta_comptes').slice().sort((a,b)=>String(a.code).localeCompare(String(b.code)));
+  const optCompteTiers = (prefix, defaut) => '<option value="">— Aucun —</option>' + comptesTiers
+    .filter(c=>String(c.code).startsWith(prefix))
+    .map(c=>'<option value="'+esc(c.id)+'"'+(String(c.code)===defaut?' selected':'')+'>'+esc(c.code+' — '+c.libelle)+'</option>').join('');
   $('tab-saisie').innerHTML =
     '<h2>Saisie d\'écriture</h2><div id="saisieMsg"></div>' +
     '<div class="grid2">' +
@@ -809,6 +823,8 @@ function renderSaisie(){
     '<div class="grid2">' +
     '<div><label>Type</label><select id="tType" style="width:100%"><option value="client">Client</option><option value="fournisseur">Fournisseur</option><option value="client_fournisseur">Client et fournisseur</option><option value="autre">Autre</option></select></div>' +
     '<div><label>Nom *</label><input id="tNom" style="width:100%"></div>' +
+    '<div class="full"><label>Compte client</label><select id="tCompteClient" style="width:100%">'+optCompteTiers('342','3421')+'</select></div>' +
+    '<div class="full"><label>Compte fournisseur</label><select id="tCompteFournisseur" style="width:100%">'+optCompteTiers('441','4411')+'</select></div>' +
     '<div><label>ICE</label><input id="tIce" style="width:100%"></div>' +
     '<div><label>Identifiant fiscal</label><input id="tIf" style="width:100%"></div>' +
     '<div><label>RC</label><input id="tRc" style="width:100%"></div>' +
@@ -827,7 +843,7 @@ function renderSaisie(){
       (typesCompte.length ? typesCompte.map(t=>'<option value="'+esc(t)+'">'+esc(t)+'</option>').join('') : '<option value="">—</option>')+
       '</select></div>' +
     '<div class="full"><label>Libellé *</label><input id="cLibelle" style="width:100%"></div>' +
-    '<div class="full"><label><input type="checkbox" id="cTiers" style="min-width:0"> Compte de tiers</label></div>' +
+    '<div class="full"><label><input type="checkbox" id="cTiers" style="min-width:0;width:auto"> Compte de tiers</label></div>' +
     '</div><button class="btn" onclick="saveCompte()" style="width:100%;padding:12px;margin-top:8px">Ajouter le compte</button>';
   addLigneSaisie(); addLigneSaisie();
 }
@@ -913,6 +929,8 @@ async function saveTiers(){
       telephone:$('tTel').value.trim() || null,
       email:$('tEmail').value.trim() || null,
       delai_paiement_jours:$('tDelai').value ? parseInt($('tDelai').value,10) : null,
+      compte_client_id:$('tCompteClient').value || null,
+      compte_fournisseur_id:$('tCompteFournisseur').value || null,
       actif:true
     });
     await loadAll();
