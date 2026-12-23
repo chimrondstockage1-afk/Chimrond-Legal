@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="fr" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Comptabilité officielle - Test</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Arial, Helvetica, sans-serif;
+    background: #f3f6f8;
+    color: #17212b;
+  }
+  header {
+    background: #123c4a;
+    color: white;
+    padding: 18px 16px;
+  }
+  header h1 {
+    margin: 0;
+    font-size: 24px;
+  }
+  header p {
+    margin: 6px 0 0;
+    opacity: .85;
+    font-size: 14px;
+  }
+  main {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 16px;
+  }
+  .card {
+    background: white;
+    border-radius: 14px;
+    padding: 18px;
+    margin-bottom: 16px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.07);
+  }
+  .hidden { display: none !important; }
+  label {
+    display: block;
+    font-weight: bold;
+    margin: 14px 0 6px;
+    font-size: 14px;
+  }
+  input {
+    width: 100%;
+    padding: 12px;
+    border: 1px solid #cbd5dc;
+    border-radius: 9px;
+    font-size: 15px;
+    background: white;
+  }
+  button {
+    border: 0;
+    border-radius: 9px;
+    padding: 12px 16px;
+    font-size: 15px;
+    font-weight: bold;
+    cursor: pointer;
+  }
+  .primary {
+    width: 100%;
+    margin-top: 18px;
+    background: #167a5b;
+    color: white;
+  }
+  .secondary {
+    background: #e7eef2;
+    color: #123c4a;
+  }
+  .danger {
+    background: #b3261e;
+    color: white;
+  }
+  .topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .status {
+    padding: 10px 12px;
+    border-radius: 9px;
+    margin-top: 14px;
+    font-size: 14px;
+    display: none;
+    white-space: pre-wrap;
+  }
+  .status.ok {
+    display: block;
+    background: #e3f4ec;
+    color: #116149;
+  }
+  .status.error {
+    display: block;
+    background: #fde8e6;
+    color: #8c1d18;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .metric {
+    background: white;
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.07);
+  }
+  .metric .label {
+    color: #647482;
+    font-size: 13px;
+    font-weight: bold;
+    text-transform: uppercase;
+  }
+  .metric .value {
+    font-size: 28px;
+    font-weight: bold;
+    margin-top: 8px;
+    color: #123c4a;
+  }
+  .metric .sub {
+    color: #647482;
+    font-size: 13px;
+    margin-top: 4px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+  th, td {
+    text-align: left;
+    padding: 10px 8px;
+    border-bottom: 1px solid #e5ebef;
+    vertical-align: top;
+  }
+  th {
+    color: #526674;
+    font-size: 12px;
+    text-transform: uppercase;
+  }
+  .empty {
+    color: #647482;
+    padding: 14px 0 4px;
+  }
+  .badge {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: #e7eef2;
+    font-size: 12px;
+    font-weight: bold;
+  }
+  .small {
+    color: #647482;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  @media (max-width: 640px) {
+    header h1 { font-size: 21px; }
+    main { padding: 10px; }
+    .card { padding: 14px; }
+    table { font-size: 13px; }
+    th, td { padding: 8px 5px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Comptabilité officielle</h1>
+  <p>Factures officielles · Achats officiels · Dépôt officiel</p>
+</header>
+
+<main>
+  <section id="configCard" class="card hidden">
+    <h2>Connexion au compte officiel</h2>
+    <p class="small">
+      Ces informations sont demandées une seule fois sur cet appareil.
+      Utilisez uniquement la clé publique <b>Publishable / Anon</b>.
+      N'utilisez jamais la clé <b>Secret / Service role</b>.
+    </p>
+
+    <label for="projectUrl">Project URL</label>
+    <input id="projectUrl" type="url" placeholder="https://xxxxxxxxxxxx.supabase.co" autocomplete="off">
+
+    <label for="publishableKey">Publishable / Anon key</label>
+    <input id="publishableKey" type="password" placeholder="sb_publishable_... ou eyJ..." autocomplete="off">
+
+    <button class="primary" onclick="saveConfig()">Enregistrer la connexion</button>
+    <div id="configStatus" class="status"></div>
+  </section>
+
+  <section id="loginCard" class="card hidden">
+    <h2>Connexion Admin officiel</h2>
+    <p class="small">Connectez-vous avec l'utilisateur créé dans Authentication du nouveau compte Supabase.</p>
+
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="username" placeholder="admin@entreprise.ma">
+
+    <label for="password">Mot de passe</label>
+    <input id="password" type="password" autocomplete="current-password">
+
+    <button class="primary" onclick="login()">Se connecter</button>
+    <button class="secondary" style="width:100%;margin-top:10px" onclick="changeConfig()">Changer la connexion Supabase</button>
+    <div id="loginStatus" class="status"></div>
+  </section>
+
+  <section id="app" class="hidden">
+    <div class="card topbar">
+      <div>
+        <b>Connecté au compte officiel</b>
+        <div id="userEmail" class="small"></div>
+      </div>
+      <div>
+        <button class="secondary" onclick="loadData()">Actualiser</button>
+        <button class="danger" onclick="logout()">Déconnexion</button>
+      </div>
+    </div>
+
+    <div id="appStatus" class="status"></div>
+
+    <div class="grid">
+      <div class="metric">
+        <div class="label">Factures officielles</div>
+        <div class="value" id="facturesCount">-</div>
+        <div class="sub">Documents enregistrés</div>
+      </div>
+      <div class="metric">
+        <div class="label">Achats officiels</div>
+        <div class="value" id="achatsCount">-</div>
+        <div class="sub">Factures fournisseurs</div>
+      </div>
+      <div class="metric">
+        <div class="label">Produits en stock officiel</div>
+        <div class="value" id="stockCount">-</div>
+        <div class="sub">Références présentes</div>
+      </div>
+      <div class="metric">
+        <div class="label">Valeur du stock officiel</div>
+        <div class="value" id="stockValue">-</div>
+        <div class="sub">Dirhams HT</div>
+      </div>
+    </div>
+
+    <section class="card">
+      <h2>Dépôt officiel</h2>
+      <div id="stockList"></div>
+    </section>
+
+    <section class="card">
+      <h2>Dernières factures officielles</h2>
+      <div id="facturesList"></div>
+    </section>
+
+    <section class="card">
+      <h2>Derniers achats officiels</h2>
+      <div id="achatsList"></div>
+    </section>
+  </section>
+</main>
+
+<script>
+let supabaseClient = null;
+let currentUser = null;
+
+const LS_URL = 'chimrond_officiel_supabase_url';
+const LS_KEY = 'chimrond_officiel_supabase_publishable_key';
+
+function show(id) {
+  document.getElementById(id).classList.remove('hidden');
+}
+
+function hide(id) {
+  document.getElementById(id).classList.add('hidden');
+}
+
+function setStatus(id, message, type) {
+  const el = document.getElementById(id);
+  el.textContent = message || '';
+  el.className = 'status' + (message ? ' ' + type : '');
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#039;');
+}
+
+function money(value) {
+  return Number(value || 0).toLocaleString('fr-MA', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+}
+
+function qty(value) {
+  return Number(value || 0).toLocaleString('fr-MA', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 3
+  });
+}
+
+function initClient() {
+  const url = localStorage.getItem(LS_URL);
+  const key = localStorage.getItem(LS_KEY);
+
+  if (!url || !key) {
+    hide('loginCard');
+    hide('app');
+    show('configCard');
+    return false;
+  }
+
+  supabaseClient = window.supabase.createClient(url, key);
+  hide('configCard');
+  return true;
+}
+
+function saveConfig() {
+  const url = document.getElementById('projectUrl').value.trim().replace(/\/$/, '');
+  const key = document.getElementById('publishableKey').value.trim();
+
+  if (!url.startsWith('https://') || !url.includes('.supabase.co')) {
+    setStatus('configStatus', 'Project URL incorrecte. Elle doit ressembler à https://xxxx.supabase.co', 'error');
+    return;
+  }
+
+  if (!key || key.startsWith('sb_secret_')) {
+    setStatus('configStatus', 'Clé incorrecte. Utilisez Publishable / Anon, jamais Secret / Service role.', 'error');
+    return;
+  }
+
+  localStorage.setItem(LS_URL, url);
+  localStorage.setItem(LS_KEY, key);
+  setStatus('configStatus', '', '');
+  initClient();
+  checkSession();
+}
+
+function changeConfig() {
+  localStorage.removeItem(LS_URL);
+  localStorage.removeItem(LS_KEY);
+  supabaseClient = null;
+  currentUser = null;
+  hide('loginCard');
+  hide('app');
+  show('configCard');
+}
+
+async function checkSession() {
+  if (!supabaseClient && !initClient()) return;
+
+  const { data, error } = await supabaseClient.auth.getSession();
+
+  if (error) {
+    hide('app');
+    show('loginCard');
+    setStatus('loginStatus', error.message, 'error');
+    return;
+  }
+
+  if (data.session && data.session.user) {
+    currentUser = data.session.user;
+    await openApp();
+  } else {
+    hide('app');
+    show('loginCard');
+  }
+}
+
+async function login() {
+  if (!supabaseClient && !initClient()) return;
+
+  const email = document.getElementById('email').value.trim();
+  const password = document.getElementById('password').value;
+
+  if (!email || !password) {
+    setStatus('loginStatus', 'Entrez l’email et le mot de passe.', 'error');
+    return;
+  }
+
+  setStatus('loginStatus', 'Connexion en cours...', 'ok');
+
+  const { data, error } = await supabaseClient.auth.signInWithPassword({
+    email,
+    password
+  });
+
+  if (error) {
+    setStatus('loginStatus', 'Connexion refusée : ' + error.message, 'error');
+    return;
+  }
+
+  currentUser = data.user;
+  document.getElementById('password').value = '';
+  setStatus('loginStatus', '', '');
+  await openApp();
+}
+
+async function logout() {
+  if (supabaseClient) {
+    await supabaseClient.auth.signOut();
+  }
+  currentUser = null;
+  hide('app');
+  show('loginCard');
+}
+
+async function openApp() {
+  hide('configCard');
+  hide('loginCard');
+  show('app');
+  document.getElementById('userEmail').textContent = currentUser ? currentUser.email : '';
+  await loadData();
+}
+
+async function loadData() {
+  if (!supabaseClient) return;
+
+  setStatus('appStatus', 'Chargement des données officielles...', 'ok');
+
+  const [facturesRes, achatsRes, stockRes] = await Promise.all([
+    supabaseClient
+      .from('factures_officielles')
+      .select('id, numero, date_facture, client_nom, total_ttc, statut, statut_paiement')
+      .order('date_facture', { ascending: false })
+      .limit(20),
+
+    supabaseClient
+      .from('achats_officiels')
+      .select('id, numero_facture_fournisseur, date_facture, fournisseur_nom, total_ttc, statut')
+      .order('date_facture', { ascending: false })
+      .limit(20),
+
+    supabaseClient
+      .from('stock_officiel')
+      .select('produit_gestion_id, produit_code, produit_designation, unite, quantite, cump, valeur')
+      .order('produit_designation', { ascending: true })
+      .limit(200)
+  ]);
+
+  const error = facturesRes.error || achatsRes.error || stockRes.error;
+
+  if (error) {
+    setStatus('appStatus', 'Erreur de lecture : ' + error.message, 'error');
+    return;
+  }
+
+  const factures = facturesRes.data || [];
+  const achats = achatsRes.data || [];
+  const stock = stockRes.data || [];
+
+  document.getElementById('facturesCount').textContent = factures.length;
+  document.getElementById('achatsCount').textContent = achats.length;
+  document.getElementById('stockCount').textContent = stock.length;
+  document.getElementById('stockValue').textContent =
+    money(stock.reduce((sum, item) => sum + Number(item.valeur || 0), 0));
+
+  renderStock(stock);
+  renderFactures(factures);
+  renderAchats(achats);
+
+  setStatus('appStatus', 'Connexion officielle réussie. Les tableaux sont lisibles.', 'ok');
+}
+
+function renderStock(stock) {
+  const el = document.getElementById('stockList');
+
+  if (!stock.length) {
+    el.innerHTML = '<div class="empty">Aucun produit dans le dépôt officiel pour le moment.</div>';
+    return;
+  }
+
+  el.innerHTML = `
+    <table>
+      <thead>
+        <tr>
+          <th>Produit</th>
+          <th>Quantité</th>
+          <th>CUMP</th>
+          <th>Valeur</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${stock.map(item => `
+          <tr>
+            <td>
+              <b>${escapeHtml(item.produit_designation)}</b>
+              <div class="small">${escapeHtml(item.produit_code || '')}</div>
+            </td>
+            <td>${qty(item.quantite)} ${escapeHtml(item.unite || '')}</td>
+            <td>${money(item.cump)}</td>
+            <td><b>${money(item.valeur)}</b></td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
+}
+
+function renderFactures(factures) {
+  const el = document.getElementById('facturesList');
+
+  if (!factures.length) {
+    el.innerHTML = '<div class="empty">Aucune facture officielle pour le moment.</div>';
+    return;
+  }
+
+  el.innerHTML = `
+    <table>
+      <thead>
+        <tr>
+          <th>Numéro</th>
+          <th>Date</th>
+          <th>Client</th>
+          <th>Total TTC</th>
+          <th>Statut</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${factures.map(item => `
+          <tr>
+            <td><b>${escapeHtml(item.numero || 'Brouillon')}</b></td>
+            <td>${escapeHtml(item.date_facture || '')}</td>
+            <td>${escapeHtml(item.client_nom || '')}</td>
+            <td><b>${money(item.total_ttc)}</b></td>
+            <td><span class="badge">${escapeHtml(item.statut || '')}</span></td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
+}
+
+function renderAchats(achats) {
+  const el = document.getElementById('achatsList');
+
+  if (!achats.length) {
+    el.innerHTML = '<div class="empty">Aucun achat officiel pour le moment.</div>';
+    return;
+  }
+
+  el.innerHTML = `
+    <table>
+      <thead>
+        <tr>
+          <th>Facture fournisseur</th>
+          <th>Date</th>
+          <th>Fournisseur</th>
+          <th>Total TTC</th>
+          <th>Statut</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${achats.map(item => `
+          <tr>
+            <td><b>${escapeHtml(item.numero_facture_fournisseur || '')}</b></td>
+            <td>${escapeHtml(item.date_facture || '')}</td>
+            <td>${escapeHtml(item.fournisseur_nom || '')}</td>
+            <td><b>${money(item.total_ttc)}</b></td>
+            <td><span class="badge">${escapeHtml(item.statut || '')}</span></td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
+}
+
+document.addEventListener('keydown', function(event) {
+  if (event.key !== 'Enter') return;
+
+  if (!document.getElementById('configCard').classList.contains('hidden')) {
+    saveConfig();
+  } else if (!document.getElementById('loginCard').classList.contains('hidden')) {
+    login();
+  }
+});
+
+initClient();
+checkSession();
+</script>
+</body>
+</html>
