@@ -89,6 +89,7 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
     <nav class="noprint">
       <button data-tab="dashboard" class="active" onclick="showTab('dashboard',this)">Tableau de bord</button>
       <button data-tab="saisie" onclick="showTab('saisie',this)">✎ Saisie</button>
+      <button data-tab="documents" onclick="showTab('documents',this)">Documents</button>
       <button data-tab="journal" onclick="showTab('journal',this)">Journal</button>
       <button data-tab="grandlivre" onclick="showTab('grandlivre',this)">Grand Livre</button>
       <button data-tab="balance" onclick="showTab('balance',this)">Balance</button>
@@ -110,6 +111,7 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
 
     <section id="tab-dashboard" class="tab card"></section>
     <section id="tab-saisie" class="tab card hidden"></section>
+    <section id="tab-documents" class="tab card hidden"></section>
     <section id="tab-journal" class="tab card hidden"></section>
     <section id="tab-grandlivre" class="tab card hidden"></section>
     <section id="tab-balance" class="tab card hidden"></section>
@@ -237,6 +239,7 @@ async function loadAll(){
   fillExercices();
   renderAll();
   renderSaisie();
+  renderDocuments();
   const nbErr = Object.keys(ERRORS).length;
   setSync((nbErr ? 'Connecté avec ' + nbErr + ' table(s) en erreur • ' : 'En ligne • ') +
     new Date().toLocaleString('fr-FR') + ' • ' + (SESSION.email || ''));
@@ -431,6 +434,227 @@ function renderTiers(){
         '</td><td>'+esc(t.identifiant_fiscal||'')+'</td><td>'+esc(t.rc||'')+'</td><td>'+esc(t.ville||'')+'</td><td>'+esc(t.telephone||'')+
         '</td><td class="num">'+esc(t.delai_paiement_jours??'')+'</td><td>'+(t.actif===false?'Non':'Oui')+'</td></tr>'));
 }
+
+function docTypeLabel(t){
+  return {facture_vente:'Facture vente',facture_achat:'Facture achat',avoir_vente:'Avoir vente',avoir_achat:'Avoir achat'}[t] || t || '';
+}
+function documentLines(id){
+  return rows('compta_document_lignes')
+    .filter(l=>String(l.document_id)===String(id))
+    .sort((a,b)=>num(a.ordre)-num(b.ordre));
+}
+function searchCompteDoc(inp){
+  const box=inp.closest('.ligneDoc');
+  const res=box.querySelector('.compteResults');
+  const q=inp.value.trim().toLowerCase();
+  box.querySelector('.ldCompte').value='';
+  if(!q){ res.innerHTML=''; return; }
+  const list=rows('compta_comptes').slice()
+    .sort((a,b)=>String(a.code).localeCompare(String(b.code)))
+    .filter(c=>String(c.code).toLowerCase().includes(q) || String(c.libelle).toLowerCase().includes(q))
+    .slice(0,12);
+  res.innerHTML = list.length
+    ? list.map(c=>'<button type="button" class="btn2" style="display:block;width:100%;text-align:left;margin-top:4px" data-id="'+esc(c.id)+'" data-label="'+esc(c.code+' — '+c.libelle)+'" onclick="chooseCompteDoc(this)">'+esc(c.code+' — '+c.libelle)+'</button>').join('')
+    : '<div class="small" style="padding:8px">Aucun compte trouvé</div>';
+}
+function chooseCompteDoc(btn){
+  const box=btn.closest('.ligneDoc');
+  box.querySelector('.ldCompte').value=btn.dataset.id;
+  box.querySelector('.ldCompteText').value=btn.dataset.label;
+  box.querySelector('.compteResults').innerHTML='';
+}
+function resolveCompteDoc(el){
+  const hidden=el.querySelector('.ldCompte').value;
+  if(hidden) return hidden;
+  const txt=el.querySelector('.ldCompteText').value.trim().toLowerCase();
+  if(!txt) return '';
+  const code=txt.split('—')[0].trim();
+  const found=rows('compta_comptes').find(c=>
+    String(c.code).toLowerCase()===code ||
+    String(c.code+' — '+c.libelle).toLowerCase()===txt);
+  return found ? found.id : '';
+}
+function ligneDocHtml(){
+  return '<div class="ligneDoc card" style="margin:0 0 8px;background:#f8fafc">' +
+    '<div class="grid2">' +
+    '<div><label>Référence</label><input class="ldRef" style="width:100%"></div>' +
+    '<div><label>Désignation *</label><input class="ldDesignation" style="width:100%"></div>' +
+    '<div class="full"><label>Compte *</label><input class="ldCompteText" style="width:100%" placeholder="Tapez 7111, 612, Ventes, Achats..." autocomplete="off" oninput="searchCompteDoc(this)"><input type="hidden" class="ldCompte"><div class="compteResults"></div></div>' +
+    '<div><label>Quantité</label><input class="ldQte" type="number" step="0.001" min="0" inputmode="decimal" value="1" style="width:100%" oninput="calcDocument()"></div>' +
+    '<div><label>Prix unitaire HT</label><input class="ldPrix" type="number" step="0.01" min="0" inputmode="decimal" style="width:100%" oninput="calcDocument()"></div>' +
+    '<div><label>Taux TVA %</label><input class="ldTva" type="number" step="0.01" min="0" inputmode="decimal" value="20" style="width:100%" oninput="calcDocument()"></div>' +
+    '<div><label>Montant HT / TVA / TTC</label><div class="ldMontants" style="padding:9px 0;font-weight:700">0,00 / 0,00 / 0,00</div></div>' +
+    '</div><button class="btn2 noprint" style="margin-top:8px" onclick="this.closest(\'.ligneDoc\').remove();calcDocument()">Retirer la ligne</button></div>';
+}
+function addLigneDoc(){
+  $('lignesDoc').insertAdjacentHTML('beforeend', ligneDocHtml());
+  calcDocument();
+}
+function calcDocument(){
+  let ht=0, tva=0, ttc=0;
+  document.querySelectorAll('.ligneDoc').forEach(el=>{
+    const q=num(el.querySelector('.ldQte').value);
+    const pu=num(el.querySelector('.ldPrix').value);
+    const taux=num(el.querySelector('.ldTva').value);
+    const mht=Math.round(q*pu*100)/100;
+    const mtva=Math.round(mht*taux)/100;
+    const mttc=Math.round((mht+mtva)*100)/100;
+    el.querySelector('.ldMontants').textContent=fmt(mht)+' / '+fmt(mtva)+' / '+fmt(mttc);
+    ht+=mht; tva+=mtva; ttc+=mttc;
+  });
+  ht=Math.round(ht*100)/100; tva=Math.round(tva*100)/100; ttc=Math.round(ttc*100)/100;
+  const timbreEl=$('dTimbre');
+  const timbre=(timbreEl && timbreEl.checked) ? Math.round(ttc*0.25)/100 : 0;
+  if($('docTotaux')){
+    $('docTotaux').innerHTML='<b>HT : '+fmt(ht)+'</b> &nbsp; <b>TVA : '+fmt(tva)+'</b> &nbsp; <b>TTC : '+fmt(ttc)+'</b>'+
+      (timbre?' &nbsp; <b>Timbre : '+fmt(timbre)+'</b> &nbsp; <b>À payer : '+fmt(ttc+timbre)+'</b>':'');
+  }
+  return {ht,tva,ttc,timbre,total:Math.round((ttc+timbre)*100)/100};
+}
+function renderDocuments(){
+  const ex=rows('compta_exercices').slice().sort((a,b)=>num(b.annee)-num(a.annee));
+  const exSel=$('fExercice').value;
+  const exObj=ex.find(e=>String(e.id)===exSel) || ex[0];
+  const dateDef=exObj && exObj.date_debut ? String(exObj.date_debut).slice(0,10) : new Date().toISOString().slice(0,10);
+  const tiers=rows('compta_tiers').slice().sort((a,b)=>String(a.nom).localeCompare(String(b.nom)));
+  $('tab-documents').innerHTML=
+    '<h2>Documents</h2><div id="docMsg"></div>' +
+    '<h3>Nouvelle facture</h3>' +
+    (tiers.length ? '' : '<div class="warn">Aucun tiers pour le moment. Créez d\'abord le client ou le fournisseur dans Saisie, en bas : Nouveau tiers.</div>') +
+    '<div class="grid2">' +
+    '<div><label>Exercice</label><select id="dExercice" style="width:100%">'+
+      ex.map(e=>'<option value="'+esc(e.id)+'"'+(exObj&&String(e.id)===String(exObj.id)?' selected':'')+'>'+esc(e.annee)+'</option>').join('')+'</select></div>' +
+    '<div><label>Type</label><select id="dType" style="width:100%"><option value="facture_vente">Facture vente</option><option value="facture_achat">Facture achat</option></select></div>' +
+    '<div><label>Date document</label><input id="dDate" type="date" value="'+esc(dateDef)+'" style="width:100%"></div>' +
+    '<div><label>Date échéance</label><input id="dEcheance" type="date" style="width:100%"></div>' +
+    '<div class="full"><label>Tiers *</label><select id="dTiers" style="width:100%"><option value="">— Choisir un tiers —</option>'+
+      tiers.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.nom+(t.type?' ('+t.type+')':''))+'</option>').join('')+'</select></div>' +
+    '<div><label>Référence externe</label><input id="dRef" style="width:100%" placeholder="N° facture fournisseur / Sage"></div>' +
+    '<div><label>Notes</label><input id="dNotes" style="width:100%"></div>' +
+    '<div class="full"><label><input type="checkbox" id="dTimbre" style="min-width:0" onchange="calcDocument()"> Droit de timbre 0,25% (paiement espèces)</label></div>' +
+    '</div>' +
+    '<h3>Lignes</h3><div id="lignesDoc"></div>' +
+    '<button class="btn2" onclick="addLigneDoc()">+ Ajouter une ligne</button>' +
+    '<p id="docTotaux" style="margin:12px 0"></p>' +
+    '<button class="btnG" id="btnSaveDoc" onclick="saveDocument()" style="width:100%;padding:13px">Enregistrer en brouillon</button>' +
+    '<h3 style="margin-top:26px">Documents enregistrés</h3><div id="documentsList"></div>';
+  addLigneDoc();
+  updateDocumentsList();
+}
+function updateDocumentsList(){
+  if(!$('documentsList')) return;
+  const docs=filteredDocuments().slice()
+    .sort((a,b)=>String(b.date_document).localeCompare(String(a.date_document)));
+  $('documentsList').innerHTML = docs.length ? docs.map(d=>{
+    const lignes=documentLines(d.id).map(l=>
+      '<tr><td style="white-space:normal"><b>'+esc(l.designation||'')+'</b>'+
+      (l.reference_snapshot?'<div class="small">'+esc(l.reference_snapshot)+'</div>':'')+
+      '<div class="small">'+esc(compteLabel(l.compte_id))+'</div></td>'+
+      '<td class="num">'+fmt(l.quantite)+'</td><td class="num">'+fmt(l.montant_ht)+'</td>'+
+      '<td class="num">'+fmt(l.montant_tva)+'</td><td class="num">'+fmt(l.montant_ttc)+'</td></tr>');
+    const brouillon=String(d.statut||'brouillon')==='brouillon';
+    return '<div class="card" style="background:#f8fafc;margin:0 0 10px">'+
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'+
+      '<b>'+dfr(d.date_document)+' • '+esc(docTypeLabel(d.type_document))+'</b>'+
+      (d.statut?'<span class="badge">'+esc(d.statut)+'</span>':'')+'</div>'+
+      '<div style="margin-top:5px"><b>'+esc(d.tiers_nom_snapshot || tiersLabel(d.tiers_id) || '')+'</b></div>'+
+      '<div class="small">'+(d.numero?'Numéro : '+esc(d.numero)+' • ':'')+
+      (d.reference_externe?'Référence : '+esc(d.reference_externe)+' • ':'')+
+      'HT '+fmt(d.total_ht)+' • TVA '+fmt(d.total_tva)+' • TTC <b>'+fmt(d.total_ttc)+'</b>'+
+      (num(d.droit_timbre)?' • Timbre '+fmt(d.droit_timbre):'')+'</div>'+
+      '<div style="margin-top:8px">'+table([['Désignation'],['Qté',1],['HT',1],['TVA',1],['TTC',1]],lignes,'')+'</div>'+
+      (brouillon?'<div class="row noprint"><button class="btnG" onclick="validateDocument(\''+esc(d.id)+'\')">Valider</button>'+
+      '<button class="btnR" onclick="deleteDocument(\''+esc(d.id)+'\')">Supprimer</button></div>':'')+
+      '</div>';
+  }).join('') : '<p class="muted">Aucun document</p>';
+}
+async function saveDocument(){
+  const btn=$('btnSaveDoc');
+  const lignes=[];
+  document.querySelectorAll('.ligneDoc').forEach((el,i)=>{
+    const designation=el.querySelector('.ldDesignation').value.trim();
+    const compte=resolveCompteDoc(el);
+    const q=num(el.querySelector('.ldQte').value);
+    const pu=num(el.querySelector('.ldPrix').value);
+    const taux=num(el.querySelector('.ldTva').value);
+    if(!designation && !compte && !pu) return;
+    const mht=Math.round(q*pu*100)/100;
+    const mtva=Math.round(mht*taux)/100;
+    lignes.push({
+      ordre:i+1, type_ligne:'produit', produit_id:null, depot_id:null,
+      compte_id:compte || null,
+      reference_snapshot:el.querySelector('.ldRef').value.trim() || null,
+      designation:designation, quantite:q, prix_unitaire_ht:pu,
+      montant_ht:mht, taux_tva:taux, montant_tva:mtva,
+      montant_ttc:Math.round((mht+mtva)*100)/100
+    });
+  });
+  const tot=calcDocument();
+  const tiers=byId('compta_tiers',$('dTiers').value);
+  const err =
+    !$('dExercice').value ? 'Choisissez un exercice.' :
+    !$('dDate').value ? 'Entrez la date du document.' :
+    !tiers ? 'Choisissez un tiers.' :
+    lignes.length<1 ? 'Il faut au moins une ligne.' :
+    lignes.some(l=>!l.designation) ? 'Chaque ligne doit avoir une désignation.' :
+    lignes.some(l=>!l.compte_id) ? 'Chaque ligne doit avoir un compte choisi dans la liste.' :
+    lignes.some(l=>l.quantite<=0) ? 'Quantité invalide.' :
+    tot.ht<=0 ? 'Total HT invalide.' : '';
+  if(err){ msg('docMsg',err,'err'); return; }
+  btn.disabled=true; btn.textContent='Enregistrement...';
+  let created=null;
+  try{
+    const res=await apiWrite('POST','compta_documents',{
+      exercice_id:$('dExercice').value,
+      type_document:$('dType').value,
+      date_document:$('dDate').value,
+      date_echeance:$('dEcheance').value || null,
+      tiers_id:tiers.id,
+      tiers_nom_snapshot:tiers.nom,
+      tiers_ice_snapshot:tiers.ice || null,
+      tiers_adresse_snapshot:tiers.adresse || null,
+      tiers_ville_snapshot:tiers.ville || null,
+      reference_externe:$('dRef').value.trim() || null,
+      total_ht:tot.ht, total_tva:tot.tva, total_ttc:tot.ttc,
+      appliquer_droit_timbre:$('dTimbre').checked,
+      droit_timbre:tot.timbre, total_a_payer:tot.total,
+      notes:$('dNotes').value.trim() || null
+    });
+    created=Array.isArray(res)?res[0]:res;
+    if(!created || !created.id) throw new Error('Document créé sans id retourné.');
+    await apiWrite('POST','compta_document_lignes',
+      lignes.map(l=>Object.assign({document_id:created.id},l)));
+    await loadAll();
+    showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
+    msg('appMsg','Document enregistré en brouillon : TTC '+fmt(tot.ttc),'ok');
+  }catch(e){
+    if(created && created.id){
+      try{ await apiWrite('DELETE','compta_documents',null,'id=eq.'+encodeURIComponent(created.id)); }catch(_){}
+    }
+    msg('docMsg',e.message,'err');
+    btn.disabled=false; btn.textContent='Enregistrer en brouillon';
+  }
+}
+async function validateDocument(id){
+  if(!confirm('Valider ce document ? L\'écriture comptable sera générée.')) return;
+  try{
+    await apiWrite('PATCH','compta_documents',{statut:'valide'},'id=eq.'+encodeURIComponent(id));
+    await loadAll();
+    showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
+    msg('appMsg','Document validé. Vérifiez le Journal.','ok');
+  }catch(e){ msg('appMsg',e.message,'err'); }
+}
+async function deleteDocument(id){
+  if(!confirm('Supprimer ce document brouillon et ses lignes ?')) return;
+  try{
+    await apiWrite('DELETE','compta_document_lignes',null,'document_id=eq.'+encodeURIComponent(id));
+    await apiWrite('DELETE','compta_documents',null,'id=eq.'+encodeURIComponent(id));
+    await loadAll();
+    showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
+    msg('appMsg','Document supprimé.','ok');
+  }catch(e){ msg('appMsg',e.message,'err'); }
+}
+
 function isVente(d){ const t=String(d.type_document||'').toLowerCase(); return t.includes('vente')||t.includes('client'); }
 function isAchat(d){ const t=String(d.type_document||'').toLowerCase(); return t.includes('achat')||t.includes('fournisseur'); }
 function groupDocs(docs){
@@ -716,7 +940,7 @@ async function saveCompte(){
 function renderAll(){
   if(!SESSION) return;
   renderCards(); renderDashboard(); renderJournal(); renderGrandLivre();
-  renderBalance(); renderPlan(); renderTiers(); renderDeclarations();
+  renderBalance(); renderPlan(); renderTiers(); renderDeclarations(); updateDocumentsList();
 }
 window.addEventListener('load', async ()=>{
   $('sbUrl').value = localStorage.getItem('compta_officiel_sb_url') || '';
