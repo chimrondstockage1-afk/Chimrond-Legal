@@ -342,21 +342,29 @@ function renderDashboard(){
 }
 function renderJournal(){
   const ecs = filteredEcritures();
-  let td=0, tc=0; const body=[];
-  ecs.forEach(e=>{
-    body.push('<tr class="ecriture"><td>'+dfr(e.date_ecriture)+'</td><td>'+esc(journalLabel(e.journal_id))+'</td><td>'+
-      esc(e.numero||'')+'</td><td>'+esc(e.reference_piece||'')+'</td><td colspan="3">'+esc(e.libelle||'')+
-      (e.statut?' <span class="badge">'+esc(e.statut)+'</span>':'')+'</td><td></td><td><button class="btnR noprint" style="padding:4px 9px" onclick="deleteEcriture(\''+esc(e.id)+'\')">Supprimer</button></td></tr>');
-    linesOf(e.id).forEach(l=>{
+  let td=0, tc=0;
+  const cards = ecs.map(e=>{
+    const rowsL = linesOf(e.id).map(l=>{
       td+=num(l.debit); tc+=num(l.credit);
-      body.push('<tr><td></td><td></td><td></td><td></td><td>'+esc(compteLabel(l.compte_id))+'</td><td>'+
-        esc(tiersLabel(l.tiers_id))+'</td><td>'+esc(l.libelle||'')+'</td><td class="num">'+
-        (num(l.debit)?fmt(l.debit):'')+'</td><td class="num">'+(num(l.credit)?fmt(l.credit):'')+'</td></tr>');
+      const tiers = tiersLabel(l.tiers_id);
+      const lib = (l.libelle && l.libelle!==e.libelle) ? l.libelle : '';
+      const sub = [tiers,lib].filter(Boolean).join(' • ');
+      return '<tr><td style="white-space:normal"><b>'+esc(compteLabel(l.compte_id))+'</b>'+
+        (sub?'<div class="small">'+esc(sub)+'</div>':'')+'</td>'+
+        '<td class="num">'+(num(l.debit)?fmt(l.debit):'')+'</td>'+
+        '<td class="num">'+(num(l.credit)?fmt(l.credit):'')+'</td></tr>';
     });
+    return '<div class="card" style="background:#f8fafc;margin:0 0 10px">'+
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'+
+      '<b>'+dfr(e.date_ecriture)+' • '+esc(journalLabel(e.journal_id))+'</b>'+
+      (e.statut?'<span class="badge">'+esc(e.statut)+'</span>':'')+
+      '<button class="btnR noprint" style="padding:5px 10px" onclick="deleteEcriture(\''+esc(e.id)+'\')">Supprimer</button></div>'+
+      '<div style="margin-top:5px"><b>'+esc(e.libelle||'')+'</b></div>'+
+      '<div class="small">Référence : '+esc(e.reference_piece||'—')+(e.numero?' • Numéro : '+esc(e.numero):'')+'</div>'+
+      '<div style="margin-top:8px">'+table([['Compte'],['Débit',1],['Crédit',1]], rowsL, '')+'</div></div>';
   });
-  $('tab-journal').innerHTML = '<h2>Journal</h2><p class="muted">'+ecs.length+' écriture(s)</p>' +
-    table([['Date'],['Journal'],['Numéro'],['Référence'],['Compte'],['Tiers'],['Libellé'],['Débit',1],['Crédit',1]], body,
-      '<td colspan="7">Totaux</td><td class="num">'+fmt(td)+'</td><td class="num">'+fmt(tc)+'</td>');
+  $('tab-journal').innerHTML = '<h2>Journal</h2><p class="muted">'+ecs.length+' écriture(s) • Débit : <b>'+fmt(td)+'</b> • Crédit : <b>'+fmt(tc)+'</b></p>' +
+    (cards.join('') || '<p class="muted">Aucune écriture</p>');
 }
 function renderGrandLivre(){
   const comptes = rows('compta_comptes').slice().sort((a,b)=>String(a.code).localeCompare(String(b.code)));
