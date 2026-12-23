@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CHIMROND SARL — Comptabilité Officielle</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:Arial,sans-serif;margin:0;background:#f3f4f6;color:#111}
+header{background:linear-gradient(135deg,#0f3b5e 0%,#145a8a 100%);color:#fff;padding:16px;border-radius:0 0 18px 18px;box-shadow:0 4px 14px #0f3b5e33;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+header h1{margin:0;font-size:21px;letter-spacing:.2px}
+header p{margin:2px 0 0;opacity:.88;font-size:12.5px}
+#syncBar{margin:12px 16px 0;background:#fff;border:1px solid #f0d98c;border-radius:12px;padding:9px 12px;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;box-shadow:0 1px 4px #0001}
+.top{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:14px 16px 10px}
+.top div{background:#fff;border-radius:14px;padding:13px 14px;box-shadow:0 2px 8px #0001;border-top:4px solid #0f3b5e;min-width:0}
+.top div:nth-child(2){border-top-color:#0a7a42}.top div:nth-child(3){border-top-color:#b45309}
+.top div:nth-child(4){border-top-color:#7c3aed}.top div:nth-child(5){border-top-color:#0891b2}
+.top div:nth-child(6){border-top-color:#64748b}
+.top b{font-size:20px;display:block;line-height:1.2;word-break:break-word}
+.top span{font-size:11px;color:#666;text-transform:uppercase;letter-spacing:.5px;font-weight:700}
+nav{background:#fff;margin:2px 16px 0;padding:8px;border-radius:14px;box-shadow:0 1px 4px #0001;display:grid;grid-template-columns:1fr 1fr;gap:6px}
+nav button{border:0;background:#fff;padding:11px 8px;border-radius:12px;cursor:pointer;font-weight:700;font-size:13.5px}
+nav button.active{background:#0f3b5e;color:#fff;box-shadow:0 3px 8px #0f3b5e44}
+main{padding:14px 16px 40px}
+.card{background:#fff;border-radius:12px;padding:14px;box-shadow:0 1px 4px #0001;margin-bottom:14px}
+h2{margin:0 0 6px;font-size:17px}h3{margin:14px 0 6px;font-size:15px;color:#0f3b5e}
+.muted,.small{color:#666;font-size:13px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:8px 0}
+.row>div{min-width:0}
+label{font-size:12px;color:#555;display:block;margin-bottom:3px}
+input,select,textarea{padding:9px 10px;border:1px solid #ccc;border-radius:8px;min-width:130px;font-family:Arial,sans-serif;font-size:14px;background:#fff}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.grid2 input,.grid2 select{width:100%;min-width:0}
+.full{grid-column:1/-1}
+button{padding:9px 14px;border:0;border-radius:8px;cursor:pointer;font-weight:700;font-family:Arial,sans-serif}
+.btn{background:#0f3b5e;color:#fff}.btn2{background:#e5e7eb}.btnG{background:#0a7a42;color:#fff}.btnR{background:#b91c1c;color:#fff}
+button:disabled{opacity:.55;cursor:wait}
+.tableWrap{overflow:auto;border:1px solid #e5e7eb;border-radius:10px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{border-bottom:1px solid #e5e7eb;padding:7px 8px;white-space:nowrap;text-align:left;vertical-align:top}
+th{background:#eef2f7;color:#0f3b5e}
+tfoot td{font-weight:700;background:#f8fafc}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+tr.ecriture td{background:#f8fafc;font-weight:700}
+.badge{display:inline-block;padding:2px 8px;border-radius:20px;background:#eef2f7;font-size:11px;font-weight:700;color:#0f3b5e}
+.ok{background:#dcfce7;padding:9px;border-radius:8px;font-size:13px;margin:8px 0}
+.err{background:#fee2e2;padding:9px;border-radius:8px;font-size:13px;margin:8px 0;color:#7f1d1d;word-break:break-word}
+.warn{background:#fef3c7;padding:9px;border-radius:8px;font-size:13px;margin:8px 0}
+.hidden{display:none!important}
+details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;font-size:13px}
+@media(min-width:760px){.top{grid-template-columns:repeat(3,1fr)}nav{grid-template-columns:repeat(4,1fr)}}
+@media print{header,nav,#syncBar,.noprint{display:none!important}main{padding:0}.card{box-shadow:none;border:1px solid #ddd}.tableWrap{overflow:visible}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>CHIMROND SARL — Comptabilité</h1>
+    <p>Officiel • Journal • Grand Livre • Balance • Déclarations</p>
+  </div>
+  <button class="btn2 noprint" id="btnLogout" onclick="logout()" style="display:none">Déconnexion</button>
+</header>
+
+<div id="syncBar">
+  <span id="syncText">Non connecté</span>
+  <span>
+    <button class="btn2" onclick="toggleConfig()">⚙ Connexion</button>
+    <button class="btn" id="btnReload" onclick="loadAll()" style="display:none">↻ Actualiser</button>
+  </span>
+</div>
+
+<main>
+  <section id="loginCard" class="card">
+    <h2>Connexion</h2>
+    <p class="muted">Projet officiel uniquement. L'adresse et la clé restent enregistrées dans ce téléphone, elles ne sont pas écrites dans le fichier.</p>
+    <div id="loginMsg"></div>
+    <div class="grid2">
+      <div class="full"><label>URL Supabase du nouveau projet</label><input id="sbUrl" placeholder="https://xxxx.supabase.co" autocomplete="off"></div>
+      <div class="full"><label>Clé anon / publishable</label><input id="sbKey" type="password" placeholder="Clé du nouveau projet" autocomplete="off"></div>
+      <div class="full"><label>Email</label><input id="email" type="email" autocomplete="username" placeholder="Email créé dans Supabase Auth"></div>
+      <div class="full"><label>Mot de passe</label><input id="password" type="password" autocomplete="current-password"></div>
+      <button class="btn full" id="btnLogin" onclick="login()">Se connecter</button>
+    </div>
+  </section>
+
+  <div id="app" class="hidden">
+    <div class="top" id="cards"></div>
+
+    <nav class="noprint">
+      <button data-tab="dashboard" class="active" onclick="showTab('dashboard',this)">Tableau de bord</button>
+      <button data-tab="journal" onclick="showTab('journal',this)">Journal</button>
+      <button data-tab="grandlivre" onclick="showTab('grandlivre',this)">Grand Livre</button>
+      <button data-tab="balance" onclick="showTab('balance',this)">Balance</button>
+      <button data-tab="plan" onclick="showTab('plan',this)">Plan Comptable</button>
+      <button data-tab="tiers" onclick="showTab('tiers',this)">Tiers</button>
+      <button data-tab="declarations" onclick="showTab('declarations',this)">Déclarations</button>
+      <button onclick="window.print()">🖨 Imprimer</button>
+    </nav>
+
+    <section class="card noprint">
+      <div class="row">
+        <div><label>Exercice</label><select id="fExercice" onchange="renderAll()"></select></div>
+        <div><label>Date début</label><input id="fDebut" type="date" onchange="renderAll()"></div>
+        <div><label>Date fin</label><input id="fFin" type="date" onchange="renderAll()"></div>
+        <div style="flex:1"><label>Recherche</label><input id="fSearch" style="width:100%" placeholder="Numéro, référence, libellé, tiers..." oninput="renderAll()"></div>
+      </div>
+      <div id="appMsg"></div>
+    </section>
+
+    <section id="tab-dashboard" class="tab card"></section>
+    <section id="tab-journal" class="tab card hidden"></section>
+    <section id="tab-grandlivre" class="tab card hidden"></section>
+    <section id="tab-balance" class="tab card hidden"></section>
+    <section id="tab-plan" class="tab card hidden"></section>
+    <section id="tab-tiers" class="tab card hidden"></section>
+    <section id="tab-declarations" class="tab card hidden"></section>
+  </div>
+</main>
+
+<script>
+const TABLES = [
+  ['compta_entreprise','id'],['compta_exercices','annee'],['compta_journaux','code'],
+  ['compta_comptes','code'],['compta_tiers','nom'],['compta_produits','reference'],
+  ['compta_depots','code'],['compta_comptes_financiers','nom'],['compta_numerotation','id'],
+  ['compta_documents','date_document'],['compta_document_lignes','id'],['compta_document_pieces','id'],
+  ['compta_paiements','date_paiement'],['compta_paiement_allocations','id'],
+  ['compta_ecritures','date_ecriture'],['compta_ecriture_lignes','id'],['compta_stock_mouvements','date_mouvement']
+];
+let DATA = {}, ERRORS = {}, SESSION = null;
+
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = v => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
+const fmt = v => num(v).toLocaleString('fr-MA',{minimumFractionDigits:2,maximumFractionDigits:2});
+const dfr = v => { if(!v) return ''; const d = new Date(v); return isNaN(d) ? esc(v) : d.toLocaleDateString('fr-FR'); };
+const rows = t => DATA[t] || [];
+const byId = (t,id) => rows(t).find(x => String(x.id) === String(id)) || null;
+const compteLabel = id => { const c = byId('compta_comptes',id); return c ? (c.code + ' — ' + c.libelle) : ''; };
+const tiersLabel = id => { const t = byId('compta_tiers',id); return t ? t.nom : ''; };
+const journalLabel = id => { const j = byId('compta_journaux',id); return j ? j.code : ''; };
+
+function config(){
+  return {
+    url: ($('sbUrl').value || localStorage.getItem('compta_officiel_sb_url') || '').trim().replace(/\/+$/,''),
+    key: ($('sbKey').value || localStorage.getItem('compta_officiel_sb_key') || '').trim()
+  };
+}
+function saveConfig(){
+  const c = config();
+  if(c.url) localStorage.setItem('compta_officiel_sb_url', c.url);
+  if(c.key) localStorage.setItem('compta_officiel_sb_key', c.key);
+  return c;
+}
+function toggleConfig(){ $('loginCard').classList.toggle('hidden'); }
+function setSync(txt){ $('syncText').textContent = txt; }
+function msg(el, txt, cls){ $(el).innerHTML = txt ? '<div class="'+cls+'">'+esc(txt)+'</div>' : ''; }
+
+async function authRequest(path, body){
+  const c = saveConfig();
+  if(!c.url || !c.key) throw new Error('Entrez URL Supabase et la clé du nouveau projet.');
+  const r = await fetch(c.url + path, {
+    method:'POST',
+    headers:{'apikey':c.key,'Content-Type':'application/json'},
+    body: JSON.stringify(body)
+  });
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error_description || j.msg || j.message || ('Erreur Auth ' + r.status));
+  return j;
+}
+function saveSession(j){
+  SESSION = {
+    access_token: j.access_token,
+    refresh_token: j.refresh_token,
+    expires_at: Date.now() + ((j.expires_in || 3600) * 1000),
+    email: (j.user && j.user.email) || $('email').value.trim(),
+    user_id: j.user && j.user.id
+  };
+  localStorage.setItem('compta_officiel_session', JSON.stringify(SESSION));
+}
+async function login(){
+  const btn = $('btnLogin'); btn.disabled = true; btn.textContent = 'Connexion...';
+  msg('loginMsg','','ok');
+  try{
+    const j = await authRequest('/auth/v1/token?grant_type=password', {
+      email: $('email').value.trim(), password: $('password').value
+    });
+    saveSession(j);
+    $('password').value = '';
+    await enterApp();
+  }catch(e){ msg('loginMsg', e.message, 'err'); }
+  btn.disabled = false; btn.textContent = 'Se connecter';
+}
+async function refreshSession(){
+  if(!SESSION || !SESSION.refresh_token) return false;
+  try{
+    const j = await authRequest('/auth/v1/token?grant_type=refresh_token', {refresh_token: SESSION.refresh_token});
+    saveSession(j); return true;
+  }catch(e){ return false; }
+}
+function logout(){
+  SESSION = null; DATA = {}; ERRORS = {};
+  localStorage.removeItem('compta_officiel_session');
+  $('app').classList.add('hidden'); $('loginCard').classList.remove('hidden');
+  $('btnLogout').style.display = 'none'; $('btnReload').style.display = 'none';
+  setSync('Non connecté');
+}
+async function enterApp(){
+  $('loginCard').classList.add('hidden'); $('app').classList.remove('hidden');
+  $('btnLogout').style.display = ''; $('btnReload').style.display = '';
+  setSync('Connecté : ' + (SESSION.email || ''));
+  await loadAll();
+}
+async function apiGet(table, order){
+  const c = config();
+  const url = c.url + '/rest/v1/' + table + '?select=*&order=' + encodeURIComponent(order) + '.asc&limit=10000';
+  const r = await fetch(url, {headers:{'apikey':c.key,'Authorization':'Bearer ' + SESSION.access_token}});
+  const j = await r.json().catch(()=>[]);
+  if(!r.ok) throw new Error((j && (j.message || j.hint || j.details)) || ('Erreur ' + r.status));
+  return Array.isArray(j) ? j : [];
+}
+async function loadAll(){
+  if(!SESSION) return;
+  if(Date.now() > (SESSION.expires_at || 0) - 60000){
+    const ok = await refreshSession();
+    if(!ok){ logout(); msg('loginMsg','Session expirée, reconnectez-vous.','warn'); return; }
+  }
+  setSync('Chargement...');
+  const results = await Promise.allSettled(TABLES.map(([t,o]) => apiGet(t,o)));
+  DATA = {}; ERRORS = {};
+  results.forEach((r,i)=>{
+    const t = TABLES[i][0];
+    if(r.status === 'fulfilled') DATA[t] = r.value;
+    else { DATA[t] = []; ERRORS[t] = r.reason.message; }
+  });
+  fillExercices();
+  renderAll();
+  const nbErr = Object.keys(ERRORS).length;
+  setSync((nbErr ? 'Connecté avec ' + nbErr + ' table(s) en erreur • ' : 'En ligne • ') +
+    new Date().toLocaleString('fr-FR') + ' • ' + (SESSION.email || ''));
+}
+function fillExercices(){
+  const sel = $('fExercice'), old = sel.value;
+  const ex = rows('compta_exercices').slice().sort((a,b)=>num(b.annee)-num(a.annee));
+  sel.innerHTML = '<option value="">Tous</option>' + ex.map(e =>
+    '<option value="'+esc(e.id)+'">'+esc(e.annee)+(e.statut ? ' — '+esc(e.statut) : '')+'</option>').join('');
+  if(old && ex.some(e=>String(e.id)===old)) sel.value = old;
+  else {
+    const e2026 = ex.find(e=>String(e.annee)==='2026');
+    if(e2026) sel.value = e2026.id;
+  }
+}
+function inPeriod(date){
+  const d = String(date || '').slice(0,10);
+  if($('fDebut').value && d < $('fDebut').value) return false;
+  if($('fFin').value && d > $('fFin').value) return false;
+  return true;
+}
+function searchText(){ return $('fSearch').value.trim().toLowerCase(); }
+function filteredEcritures(){
+  const ex = $('fExercice').value, q = searchText();
+  return rows('compta_ecritures').filter(e=>{
+    if(ex && String(e.exercice_id) !== ex) return false;
+    if(!inPeriod(e.date_ecriture)) return false;
+    if(q){
+      const hay = [e.numero,e.reference_piece,e.libelle,e.statut,journalLabel(e.journal_id)].join(' ').toLowerCase();
+      const lines = rows('compta_ecriture_lignes').filter(l=>String(l.ecriture_id)===String(e.id));
+      const hay2 = lines.map(l=>compteLabel(l.compte_id)+' '+tiersLabel(l.tiers_id)+' '+(l.libelle||'')).join(' ').toLowerCase();
+      if(!(hay+' '+hay2).includes(q)) return false;
+    }
+    return true;
+  }).sort((a,b)=>String(a.date_ecriture).localeCompare(String(b.date_ecriture)));
+}
+function linesOf(ecritureId){
+  return rows('compta_ecriture_lignes')
+    .filter(l=>String(l.ecriture_id)===String(ecritureId))
+    .sort((a,b)=>num(a.ordre)-num(b.ordre));
+}
+function filteredLines(){
+  const ids = new Set(filteredEcritures().map(e=>String(e.id)));
+  return rows('compta_ecriture_lignes').filter(l=>ids.has(String(l.ecriture_id)));
+}
+function filteredDocuments(){
+  const ex = $('fExercice').value, q = searchText();
+  return rows('compta_documents').filter(d=>{
+    if(ex && String(d.exercice_id) !== ex) return false;
+    if(!inPeriod(d.date_document)) return false;
+    if(q && ![d.numero,d.type_document,d.tiers_nom_snapshot,d.reference_externe,d.statut].join(' ').toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+function showTab(name, btn){
+  document.querySelectorAll('.tab').forEach(s=>s.classList.add('hidden'));
+  $('tab-'+name).classList.remove('hidden');
+  document.querySelectorAll('nav button[data-tab]').forEach(b=>b.classList.toggle('active', b.dataset.tab===name));
+}
+function table(headers, bodyRows, foot){
+  return '<div class="tableWrap"><table><thead><tr>' +
+    headers.map(h=>'<th'+(h[1]?' class="num"':'')+'>'+esc(h[0])+'</th>').join('') +
+    '</tr></thead><tbody>' + (bodyRows.join('') || '<tr><td colspan="'+headers.length+'" class="muted">Aucune donnée</td></tr>') +
+    '</tbody>' + (foot ? '<tfoot><tr>'+foot+'</tr></tfoot>' : '') + '</table></div>';
+}
+function renderCards(){
+  const lines = filteredLines();
+  const td = lines.reduce((s,l)=>s+num(l.debit),0);
+  const tc = lines.reduce((s,l)=>s+num(l.credit),0);
+  const docs = filteredDocuments();
+  const paiements = rows('compta_paiements').filter(p=>{
+    const ex = $('fExercice').value;
+    return (!ex || String(p.exercice_id)===ex) && inPeriod(p.date_paiement);
+  });
+  const cards = [
+    [filteredEcritures().length, 'Écritures'], [fmt(td), 'Total Débit'], [fmt(tc), 'Total Crédit'],
+    [fmt(td-tc), 'Différence'], [docs.length, 'Documents'], [paiements.length, 'Paiements']
+  ];
+  $('cards').innerHTML = cards.map(c=>'<div><b>'+esc(c[0])+'</b><span>'+esc(c[1])+'</span></div>').join('');
+}
+function distinct(tableName, field){
+  return [...new Set(rows(tableName).map(r=>r[field]).filter(v=>v!==null && v!==undefined && v!==''))].sort();
+}
+function renderDashboard(){
+  const ent = rows('compta_entreprise')[0];
+  const checks = TABLES.map(([t])=>{
+    const err = ERRORS[t];
+    return '<tr><td>'+esc(t)+'</td><td class="num">'+rows(t).length+'</td><td>'+
+      (err ? '<span class="badge" style="background:#fee2e2;color:#7f1d1d">'+esc(err)+'</span>' : '<span class="badge">OK</span>')+
+      '</td></tr>';
+  });
+  $('tab-dashboard').innerHTML =
+    '<h2>Tableau de bord</h2>' +
+    (ent ? '<p class="muted">'+esc(ent.raison_sociale || '')+(ent.ice ? ' • ICE '+esc(ent.ice) : '')+(ent.ville ? ' • '+esc(ent.ville) : '')+'</p>' : '<div class="warn">Aucune entreprise trouvée dans compta_entreprise.</div>') +
+    '<h3>Vérification des 17 tables</h3>' +
+    table([['Table'],['Lignes',1],['État']], checks) +
+    '<h3>Valeurs trouvées</h3>' +
+    '<p class="small"><b>Journaux :</b> '+esc(rows('compta_journaux').map(j=>j.code+' '+j.libelle).join(' • ') || 'aucun')+'<br>' +
+    '<b>Statuts écritures :</b> '+esc(distinct('compta_ecritures','statut').join(', ') || 'aucun')+'<br>' +
+    '<b>Types documents :</b> '+esc(distinct('compta_documents','type_document').join(', ') || 'aucun')+'<br>' +
+    '<b>Types tiers :</b> '+esc(distinct('compta_tiers','type').join(', ') || 'aucun')+'<br>' +
+    '<b>Modes paiement :</b> '+esc(distinct('compta_paiements','mode_paiement').join(', ') || 'aucun')+'</p>';
+}
+function renderJournal(){
+  const ecs = filteredEcritures();
+  let td=0, tc=0; const body=[];
+  ecs.forEach(e=>{
+    body.push('<tr class="ecriture"><td>'+dfr(e.date_ecriture)+'</td><td>'+esc(journalLabel(e.journal_id))+'</td><td>'+
+      esc(e.numero||'')+'</td><td>'+esc(e.reference_piece||'')+'</td><td colspan="3">'+esc(e.libelle||'')+
+      (e.statut?' <span class="badge">'+esc(e.statut)+'</span>':'')+'</td><td></td><td></td></tr>');
+    linesOf(e.id).forEach(l=>{
+      td+=num(l.debit); tc+=num(l.credit);
+      body.push('<tr><td></td><td></td><td></td><td></td><td>'+esc(compteLabel(l.compte_id))+'</td><td>'+
+        esc(tiersLabel(l.tiers_id))+'</td><td>'+esc(l.libelle||'')+'</td><td class="num">'+
+        (num(l.debit)?fmt(l.debit):'')+'</td><td class="num">'+(num(l.credit)?fmt(l.credit):'')+'</td></tr>');
+    });
+  });
+  $('tab-journal').innerHTML = '<h2>Journal</h2><p class="muted">'+ecs.length+' écriture(s)</p>' +
+    table([['Date'],['Journal'],['Numéro'],['Référence'],['Compte'],['Tiers'],['Libellé'],['Débit',1],['Crédit',1]], body,
+      '<td colspan="7">Totaux</td><td class="num">'+fmt(td)+'</td><td class="num">'+fmt(tc)+'</td>');
+}
+function renderGrandLivre(){
+  const comptes = rows('compta_comptes').slice().sort((a,b)=>String(a.code).localeCompare(String(b.code)));
+  const current = $('glCompte') ? $('glCompte').value : '';
+  const ecs = {}; filteredEcritures().forEach(e=>ecs[String(e.id)]=e);
+  let lines = filteredLines().filter(l=>ecs[String(l.ecriture_id)]);
+  if(current) lines = lines.filter(l=>String(l.compte_id)===current);
+  lines.sort((a,b)=>{
+    const ea=ecs[String(a.ecriture_id)], eb=ecs[String(b.ecriture_id)];
+    return String(ea.date_ecriture).localeCompare(String(eb.date_ecriture)) || num(a.ordre)-num(b.ordre);
+  });
+  let solde=0, td=0, tc=0;
+  const body = lines.map(l=>{
+    const e=ecs[String(l.ecriture_id)];
+    solde += num(l.debit)-num(l.credit); td+=num(l.debit); tc+=num(l.credit);
+    return '<tr><td>'+dfr(e.date_ecriture)+'</td><td>'+esc(journalLabel(e.journal_id))+'</td><td>'+esc(e.numero||'')+
+      '</td><td>'+esc(compteLabel(l.compte_id))+'</td><td>'+esc(tiersLabel(l.tiers_id))+'</td><td>'+esc(l.libelle||e.libelle||'')+
+      '</td><td class="num">'+(num(l.debit)?fmt(l.debit):'')+'</td><td class="num">'+(num(l.credit)?fmt(l.credit):'')+
+      '</td><td class="num">'+fmt(solde)+'</td></tr>';
+  });
+  $('tab-grandlivre').innerHTML = '<h2>Grand Livre</h2>' +
+    '<div class="row noprint"><div><label>Compte</label><select id="glCompte" onchange="renderGrandLivre()"><option value="">Tous les comptes</option>'+
+    comptes.map(c=>'<option value="'+esc(c.id)+'"'+(String(c.id)===current?' selected':'')+'>'+esc(c.code+' — '+c.libelle)+'</option>').join('')+
+    '</select></div></div>' +
+    table([['Date'],['Journal'],['Numéro'],['Compte'],['Tiers'],['Libellé'],['Débit',1],['Crédit',1],['Solde',1]], body,
+      '<td colspan="6">Totaux</td><td class="num">'+fmt(td)+'</td><td class="num">'+fmt(tc)+'</td><td class="num">'+fmt(td-tc)+'</td>');
+}
+function renderBalance(){
+  const map = {};
+  filteredLines().forEach(l=>{
+    const k = String(l.compte_id);
+    if(!map[k]) map[k]={debit:0,credit:0};
+    map[k].debit+=num(l.debit); map[k].credit+=num(l.credit);
+  });
+  let td=0,tc=0,tsd=0,tsc=0;
+  const body = Object.keys(map).map(k=>{
+    const c=byId('compta_comptes',k)||{code:'?',libelle:'Compte inconnu'};
+    return {c, d:map[k].debit, cr:map[k].credit};
+  }).sort((a,b)=>String(a.c.code).localeCompare(String(b.c.code))).map(x=>{
+    const s=x.d-x.cr; td+=x.d; tc+=x.cr; if(s>0)tsd+=s; else tsc+=-s;
+    return '<tr><td>'+esc(x.c.code)+'</td><td>'+esc(x.c.libelle)+'</td><td class="num">'+fmt(x.d)+
+      '</td><td class="num">'+fmt(x.cr)+'</td><td class="num">'+(s>0?fmt(s):'')+'</td><td class="num">'+(s<0?fmt(-s):'')+'</td></tr>';
+  });
+  $('tab-balance').innerHTML = '<h2>Balance</h2>' +
+    table([['Code'],['Compte'],['Débit',1],['Crédit',1],['Solde Débiteur',1],['Solde Créditeur',1]], body,
+      '<td colspan="2">Totaux</td><td class="num">'+fmt(td)+'</td><td class="num">'+fmt(tc)+
+      '</td><td class="num">'+fmt(tsd)+'</td><td class="num">'+fmt(tsc)+'</td>');
+}
+function renderPlan(){
+  const q=searchText();
+  const list=rows('compta_comptes').filter(c=>!q || (c.code+' '+c.libelle).toLowerCase().includes(q))
+    .sort((a,b)=>String(a.code).localeCompare(String(b.code)));
+  $('tab-plan').innerHTML='<h2>Plan Comptable</h2><p class="muted">'+list.length+' compte(s)</p>'+
+    table([['Code'],['Libellé'],['Classe'],['Type'],['Compte tiers'],['Actif']],
+      list.map(c=>'<tr><td><b>'+esc(c.code)+'</b></td><td>'+esc(c.libelle)+'</td><td>'+esc(c.classe??'')+
+        '</td><td>'+esc(c.type||'')+'</td><td>'+(c.est_compte_tiers?'Oui':'')+'</td><td>'+(c.actif===false?'Non':'Oui')+'</td></tr>'));
+}
+function renderTiers(){
+  const q=searchText();
+  const list=rows('compta_tiers').filter(t=>!q || [t.nom,t.ice,t.identifiant_fiscal,t.ville,t.type].join(' ').toLowerCase().includes(q));
+  $('tab-tiers').innerHTML='<h2>Tiers</h2><p class="muted">'+list.length+' tiers</p>'+
+    table([['Type'],['Nom'],['ICE'],['IF'],['RC'],['Ville'],['Téléphone'],['Délai (j)',1],['Actif']],
+      list.map(t=>'<tr><td><span class="badge">'+esc(t.type||'')+'</span></td><td><b>'+esc(t.nom)+'</b></td><td>'+esc(t.ice||'')+
+        '</td><td>'+esc(t.identifiant_fiscal||'')+'</td><td>'+esc(t.rc||'')+'</td><td>'+esc(t.ville||'')+'</td><td>'+esc(t.telephone||'')+
+        '</td><td class="num">'+esc(t.delai_paiement_jours??'')+'</td><td>'+(t.actif===false?'Non':'Oui')+'</td></tr>'));
+}
+function isVente(d){ const t=String(d.type_document||'').toLowerCase(); return t.includes('vente')||t.includes('client'); }
+function isAchat(d){ const t=String(d.type_document||'').toLowerCase(); return t.includes('achat')||t.includes('fournisseur'); }
+function groupDocs(docs){
+  const map={};
+  docs.forEach(d=>{
+    const k=d.tiers_nom_snapshot || tiersLabel(d.tiers_id) || 'Sans tiers';
+    if(!map[k]) map[k]={nom:k,ice:d.tiers_ice_snapshot||'',n:0,ht:0,tva:0,ttc:0};
+    map[k].n++; map[k].ht+=num(d.total_ht); map[k].tva+=num(d.total_tva); map[k].ttc+=num(d.total_ttc);
+  });
+  return Object.values(map).sort((a,b)=>b.ht-a.ht);
+}
+function docsTable(title, docs){
+  const g=groupDocs(docs);
+  let ht=0,tva=0,ttc=0;
+  const body=g.map(x=>{ht+=x.ht;tva+=x.tva;ttc+=x.ttc;
+    return '<tr><td>'+esc(x.nom)+'</td><td>'+esc(x.ice)+'</td><td class="num">'+x.n+'</td><td class="num">'+fmt(x.ht)+
+      '</td><td class="num">'+fmt(x.tva)+'</td><td class="num">'+fmt(x.ttc)+'</td></tr>';});
+  return '<h3>'+esc(title)+'</h3>'+table([['Tiers'],['ICE'],['Documents',1],['HT',1],['TVA',1],['TTC',1]],body,
+    '<td colspan="3">Totaux</td><td class="num">'+fmt(ht)+'</td><td class="num">'+fmt(tva)+'</td><td class="num">'+fmt(ttc)+'</td>');
+}
+function renderDeclarations(){
+  const docs=filteredDocuments();
+  const ventes=docs.filter(isVente), achats=docs.filter(isAchat);
+  const tvaCol=ventes.reduce((s,d)=>s+num(d.total_tva),0);
+  const tvaDed=achats.reduce((s,d)=>s+num(d.total_tva),0);
+  const ecs={}; filteredEcritures().forEach(e=>ecs[String(e.id)]=e);
+  const salaireLines=filteredLines().filter(l=>{
+    const c=byId('compta_comptes',l.compte_id);
+    return c && /^(617|443|444)/.test(String(c.code));
+  });
+  const salBody=salaireLines.map(l=>{
+    const e=ecs[String(l.ecriture_id)]||{};
+    return '<tr><td>'+dfr(e.date_ecriture)+'</td><td>'+esc(compteLabel(l.compte_id))+'</td><td>'+esc(l.libelle||e.libelle||'')+
+      '</td><td class="num">'+(num(l.debit)?fmt(l.debit):'')+'</td><td class="num">'+(num(l.credit)?fmt(l.credit):'')+'</td></tr>';
+  });
+  $('tab-declarations').innerHTML='<h2>Déclarations</h2>'+
+    '<div class="grid2">'+
+    '<div class="card" style="margin:0"><span class="small">TVA collectée (ventes)</span><h3>'+fmt(tvaCol)+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">TVA déductible (achats)</span><h3>'+fmt(tvaDed)+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">TVA nette</span><h3>'+fmt(tvaCol-tvaDed)+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">Documents vente / achat</span><h3>'+ventes.length+' / '+achats.length+'</h3></div>'+
+    '</div>'+
+    docsTable('État de vente clientèle', ventes)+
+    docsTable('Tableau de déduction', achats)+
+    '<h3>État de salaire</h3><p class="muted">Lignes des comptes 617, 443 et 444 dans la période choisie.</p>'+
+    table([['Date'],['Compte'],['Libellé'],['Débit',1],['Crédit',1]], salBody);
+}
+function renderAll(){
+  if(!SESSION) return;
+  renderCards(); renderDashboard(); renderJournal(); renderGrandLivre();
+  renderBalance(); renderPlan(); renderTiers(); renderDeclarations();
+}
+window.addEventListener('load', async ()=>{
+  $('sbUrl').value = localStorage.getItem('compta_officiel_sb_url') || '';
+  $('sbKey').value = localStorage.getItem('compta_officiel_sb_key') || '';
+  try{ SESSION = JSON.parse(localStorage.getItem('compta_officiel_session') || 'null'); }catch(e){ SESSION=null; }
+  if(SESSION && SESSION.access_token){
+    if(Date.now() > (SESSION.expires_at || 0) - 60000){
+      const ok = await refreshSession();
+      if(!ok){ logout(); return; }
+    }
+    await enterApp();
+  }
+});
+</script>
+</body>
+</html>
