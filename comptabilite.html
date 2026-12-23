@@ -421,14 +421,15 @@ function renderPlan(){
   const list=rows('compta_comptes').filter(c=>!q || (c.code+' '+c.libelle).toLowerCase().includes(q))
     .sort((a,b)=>String(a.code).localeCompare(String(b.code)));
   $('tab-plan').innerHTML='<h2>Plan Comptable</h2><p class="muted">'+list.length+' compte(s)</p>'+
-    table([['Code'],['Libellé'],['Classe'],['Type'],['Compte tiers'],['Actif']],
+    table([['Code'],['Libellé'],['Classe'],['Type'],['Compte tiers'],['Actif'],['']],
       list.map(c=>'<tr><td><b>'+esc(c.code)+'</b></td><td>'+esc(c.libelle)+'</td><td>'+esc(c.classe??'')+
-        '</td><td>'+esc(c.type||'')+'</td><td>'+(c.est_compte_tiers?'Oui':'')+'</td><td>'+(c.actif===false?'Non':'Oui')+'</td></tr>'));
+        '</td><td>'+esc(c.type||'')+'</td><td>'+(c.est_compte_tiers?'Oui':'')+'</td><td>'+(c.actif===false?'Non':'Oui')+'</td>'+
+        '<td><button class="btnR noprint" style="padding:5px 10px" onclick="deleteCompte(\''+esc(c.id)+'\')">Supprimer</button></td></tr>'));
 }
 function renderTiers(){
   const q=searchText();
   const list=rows('compta_tiers').filter(t=>!q || [t.nom,t.ice,t.identifiant_fiscal,t.ville,t.type].join(' ').toLowerCase().includes(q));
-  $('tab-tiers').innerHTML='<h2>Tiers</h2><p class="muted">'+list.length+' tiers • Nouveau tiers : dans Saisie, en bas</p>'+
+  $('tab-tiers').innerHTML='<h2>Tiers</h2><p class="muted">'+list.length+' tiers</p><button class="btn noprint" style="margin-bottom:10px" onclick="goNouveauTiers()">+ Nouveau tiers</button>'+
     table([['Type'],['Nom'],['ICE'],['Ville'],['Compte client'],['Compte fournisseur'],['']],
       list.map(t=>'<tr><td><span class="badge">'+esc(t.type||'')+'</span></td><td><b>'+esc(t.nom)+'</b>'+
         (t.telephone?'<div class="small">'+esc(t.telephone)+'</div>':'')+'</td><td>'+esc(t.ice||'')+
@@ -530,7 +531,7 @@ function renderDocuments(){
   $('tab-documents').innerHTML=
     '<h2>Documents</h2><div id="docMsg"></div>' +
     '<h3>Nouvelle facture</h3>' +
-    (tiers.length ? '' : '<div class="warn">Aucun tiers pour le moment. Créez d\'abord le client ou le fournisseur dans Saisie, en bas : Nouveau tiers.</div>') +
+    (tiers.length ? '' : '<div class="warn">Aucun tiers pour le moment. Créez d\'abord le client ou le fournisseur.<br><button class="btn" style="margin-top:8px" onclick="goNouveauTiers()">+ Créer un tiers</button></div>') +
     '<div class="grid2">' +
     '<div><label>Exercice</label><select id="dExercice" style="width:100%">'+
       ex.map(e=>'<option value="'+esc(e.id)+'"'+(exObj&&String(e.id)===String(exObj.id)?' selected':'')+'>'+esc(e.annee)+'</option>').join('')+'</select></div>' +
@@ -792,6 +793,10 @@ function calcSaisie(){
   }
   return {td, tc, diff};
 }
+function goNouveauTiers(){
+  showTab('saisie', document.querySelector('nav button[data-tab="saisie"]'));
+  setTimeout(()=>{ const el=$('nouveauTiers'); if(el) el.scrollIntoView({behavior:'smooth',block:'start'}); },50);
+}
 function renderSaisie(){
   const ex = rows('compta_exercices').slice().sort((a,b)=>num(b.annee)-num(a.annee));
   const jr = rows('compta_journaux').slice().sort((a,b)=>String(a.code).localeCompare(String(b.code)));
@@ -819,7 +824,7 @@ function renderSaisie(){
     '<p id="saisieTotaux" style="margin:12px 0"></p>' +
     '<button class="btnG" id="btnSaveEcriture" onclick="saveEcriture()" style="width:100%;padding:13px">Enregistrer l\'écriture</button>' +
 
-    '<h3 style="margin-top:26px">Nouveau tiers</h3><div id="tiersMsg"></div>' +
+    '<h3 id="nouveauTiers" style="margin-top:26px">Nouveau tiers (client / fournisseur)</h3><div id="tiersMsg"></div>' +
     '<div class="grid2">' +
     '<div><label>Type</label><select id="tType" style="width:100%"><option value="client">Client</option><option value="fournisseur">Fournisseur</option><option value="client_fournisseur">Client et fournisseur</option><option value="autre">Autre</option></select></div>' +
     '<div><label>Nom *</label><input id="tNom" style="width:100%"></div>' +
@@ -836,7 +841,7 @@ function renderSaisie(){
     '<div><label>Délai paiement (jours)</label><input id="tDelai" type="number" min="0" style="width:100%"></div>' +
     '</div><button class="btn" onclick="saveTiers()" style="width:100%;padding:12px;margin-top:8px">Ajouter le tiers</button>' +
 
-    '<h3 style="margin-top:26px">Nouveau compte</h3><div id="compteMsg"></div>' +
+    '<h3 id="nouveauCompte" style="margin-top:26px">Nouveau compte (plan comptable)</h3><div id="compteMsg"></div>' +
     '<div class="grid2">' +
     '<div><label>Code *</label><input id="cCode" style="width:100%" placeholder="Ex : 34210001"></div>' +
     '<div><label>Type</label><select id="cType" style="width:100%">'+
@@ -955,6 +960,15 @@ async function saveCompte(){
   }catch(e){ msg('compteMsg',e.message,'err'); }
 }
 
+async function deleteCompte(id){
+  if(!confirm('Supprimer ce compte du plan comptable ?')) return;
+  try{
+    await apiWrite('DELETE','compta_comptes',null,'id=eq.'+encodeURIComponent(id));
+    await loadAll();
+    showTab('plan', document.querySelector('nav button[data-tab="plan"]'));
+    msg('appMsg','Compte supprimé.','ok');
+  }catch(e){ msg('appMsg',e.message,'err'); }
+}
 function renderAll(){
   if(!SESSION) return;
   renderCards(); renderDashboard(); renderJournal(); renderGrandLivre();
