@@ -142,6 +142,8 @@ const byId = (t,id) => rows(t).find(x => String(x.id) === String(id)) || null;
 const compteLabel = id => { const c = byId('compta_comptes',id); return c ? (c.code + ' — ' + c.libelle) : ''; };
 const tiersLabel = id => { const t = byId('compta_tiers',id); return t ? t.nom : ''; };
 const journalLabel = id => { const j = byId('compta_journaux',id); return j ? j.code : ''; };
+const depotLabel = id => { const d = byId('compta_depots',id); return d ? (d.code + ' - ' + d.nom) : ''; };
+const produitLabel = id => { const p = byId('compta_produits',id); return p ? ((p.reference || '') + ' - ' + (p.designation || '')) : ''; };
 
 function config(){
   return {
@@ -485,11 +487,113 @@ function resolveCompteDoc(el){
     String(c.code+' — '+c.libelle).toLowerCase()===txt);
   return found ? found.id : '';
 }
+function searchProduitDoc(inp, keepSelection){
+  const box=inp.closest('.ligneDoc');
+  const res=box.querySelector('.produitResults');
+  if(!keepSelection) box.querySelector('.ldProduit').value='';
+  else if(box.querySelector('.ldProduit').value){ res.innerHTML=''; return; }
+  const q=inp.value.trim().toLowerCase();
+  const list=rows('compta_produits')
+    .filter(p=>p.actif!==false)
+    .slice()
+    .sort((a,b)=>String(a.reference||'').localeCompare(String(b.reference||'')))
+    .filter(p=>!q || [p.reference,p.designation,p.categorie].join(' ').toLowerCase().includes(q))
+    .slice(0,12);
+  res.innerHTML = list.length
+    ? list.map(p=>'<button type="button" class="btn2" style="display:block;width:100%;text-align:left;margin-top:4px" data-id="'+esc(p.id)+'" onclick="chooseProduitDoc(this)">'+esc((p.reference||'')+' - '+(p.designation||'')+(p.categorie?' ('+p.categorie+')':''))+'</button>').join('')
+    : '<div class="small" style="padding:8px">Aucun produit trouvé</div>';
+}
+function appliquerCompteProduitDoc(box,p){
+  const typeDoc=$('dType') ? $('dType').value : 'facture_vente';
+  const compteId=(typeDoc==='facture_achat') ? p.compte_achat_id : p.compte_vente_id;
+  if(compteId){
+    box.querySelector('.ldCompte').value=compteId;
+    box.querySelector('.ldCompteText').value=compteLabel(compteId);
+    box.querySelector('.compteResults').innerHTML='';
+  }
+  if(typeDoc!=='facture_achat' && num(p.prix_vente_ht_defaut)>0){
+    box.querySelector('.ldPrix').value=p.prix_vente_ht_defaut;
+  }
+}
+function chooseProduitDoc(btn){
+  const box=btn.closest('.ligneDoc');
+  const p=byId('compta_produits',btn.dataset.id);
+  if(!p) return;
+  box.querySelector('.ldProduit').value=p.id;
+  box.querySelector('.ldProduitText').value=(p.reference||'')+' - '+(p.designation||'');
+  box.querySelector('.produitResults').innerHTML='';
+  box.querySelector('.ldRef').value=p.reference || '';
+  box.querySelector('.ldDesignation').value=p.designation || '';
+  const typeSel=box.querySelector('.ldType');
+  if(p.categorie==='service') typeSel.value='service';
+  else if(typeSel.value==='service') typeSel.value='produit';
+  changeTypeLigneDoc(typeSel);
+  if(p.taux_tva_defaut!==null && p.taux_tva_defaut!==undefined && p.taux_tva_defaut!==''){
+    box.querySelector('.ldTva').value=p.taux_tva_defaut;
+  }
+  appliquerCompteProduitDoc(box,p);
+  calcDocument();
+}
+function resolveProduitDoc(el){
+  const hidden=el.querySelector('.ldProduit').value;
+  if(hidden) return hidden;
+  const txt=el.querySelector('.ldProduitText').value.trim().toLowerCase();
+  if(!txt) return '';
+  const found=rows('compta_produits').find(p=>
+    String(p.reference||'').toLowerCase()===txt ||
+    String((p.reference||'')+' - '+(p.designation||'')).toLowerCase()===txt);
+  return found ? found.id : '';
+}
+function changeTypeLigneDoc(sel){
+  const box=sel.closest('.ligneDoc');
+  const type=sel.value;
+  box.querySelector('.ldProduitWrap').classList.toggle('hidden', !(type==='produit' || type==='service'));
+  box.querySelector('.ldDepotWrap').classList.toggle('hidden', type!=='produit');
+  box.querySelector('.ldProduitLabel').textContent=(type==='produit') ? 'Produit *' : 'Produit (optionnel)';
+  if(type!=='produit' && type!=='service') box.querySelector('.produitResults').innerHTML='';
+}
+function changeTypeDocumentDoc(){
+  document.querySelectorAll('.ligneDoc').forEach(el=>{
+    const p=byId('compta_produits',resolveProduitDoc(el));
+    if(!p) return;
+    const typeDoc=$('dType').value;
+    const target=(typeDoc==='facture_achat') ? p.compte_achat_id : p.compte_vente_id;
+    const other=(typeDoc==='facture_achat') ? p.compte_vente_id : p.compte_achat_id;
+    const current=resolveCompteDoc(el);
+    if(target && (!current || String(current)===String(other))){
+      el.querySelector('.ldCompte').value=target;
+      el.querySelector('.ldCompteText').value=compteLabel(target);
+      el.querySelector('.compteResults').innerHTML='';
+    }
+    if(typeDoc!=='facture_achat' && !num(el.querySelector('.ldPrix').value) && num(p.prix_vente_ht_defaut)>0){
+      el.querySelector('.ldPrix').value=p.prix_vente_ht_defaut;
+    }
+  });
+  calcDocument();
+}
 function ligneDocHtml(){
+  const produits=rows('compta_produits').filter(p=>p.actif!==false);
+  const depots=rows('compta_depots').filter(d=>d.actif!==false)
+    .slice().sort((a,b)=>String(a.code||'').localeCompare(String(b.code||'')));
+  const depotDef=depots.find(d=>String(d.code||'').toUpperCase()==='PRINCIPAL') || depots[0] || null;
+  const typeDef=(produits.length && depots.length) ? 'produit' : 'autre';
+  const typeOptions=[
+    ['produit','Produit'],
+    ['service','Service'],
+    ['charge','Charge'],
+    ['immobilisation','Immobilisation'],
+    ['autre','Autre']
+  ].map(o=>'<option value="'+o[0]+'"'+(o[0]===typeDef?' selected':'')+'>'+o[1]+'</option>').join('');
+  const depotOptions=depots.length
+    ? depots.map(d=>'<option value="'+esc(d.id)+'"'+(depotDef && String(d.id)===String(depotDef.id)?' selected':'')+'>'+esc((d.code||'')+' - '+(d.nom||''))+'</option>').join('')
+    : '<option value="">Aucun dépôt</option>';
   return '<div class="ligneDoc card" style="margin:0 0 8px;background:#f8fafc">' +
     '<div class="grid2">' +
+    '<div class="full"><label>Type de ligne</label><select class="ldType" style="width:100%" onchange="changeTypeLigneDoc(this)">'+typeOptions+'</select></div>' +
+    '<div class="full ldProduitWrap'+((typeDef==='produit' || typeDef==='service')?'':' hidden')+'"><label class="ldProduitLabel">'+(typeDef==='produit'?'Produit *':'Produit (optionnel)')+'</label><input class="ldProduitText" style="width:100%" placeholder="Tapez la référence ou la désignation..." autocomplete="off" oninput="searchProduitDoc(this)" onfocus="searchProduitDoc(this,true)"><input type="hidden" class="ldProduit"><div class="produitResults"></div></div>' +
     '<div><label>Référence</label><input class="ldRef" style="width:100%"></div>' +
     '<div><label>Désignation *</label><input class="ldDesignation" style="width:100%"></div>' +
+    '<div class="full ldDepotWrap'+(typeDef==='produit'?'':' hidden')+'"><label>Dépôt *</label><select class="ldDepot" style="width:100%">'+depotOptions+'</select></div>' +
     '<div class="full"><label>Compte *</label><input class="ldCompteText" style="width:100%" placeholder="Tapez 7111, 612, Ventes, Achats..." autocomplete="off" oninput="searchCompteDoc(this)"><input type="hidden" class="ldCompte"><div class="compteResults"></div></div>' +
     '<div><label>Quantité</label><input class="ldQte" type="number" step="0.001" min="0" inputmode="decimal" value="1" style="width:100%" oninput="calcDocument()"></div>' +
     '<div><label>Prix unitaire HT</label><input class="ldPrix" type="number" step="0.01" min="0" inputmode="decimal" style="width:100%" oninput="calcDocument()"></div>' +
@@ -528,6 +632,8 @@ function renderDocuments(){
   const exObj=ex.find(e=>String(e.id)===exSel) || ex[0];
   const dateDef=exObj && exObj.date_debut ? String(exObj.date_debut).slice(0,10) : new Date().toISOString().slice(0,10);
   const tiers=rows('compta_tiers').slice().sort((a,b)=>String(a.nom).localeCompare(String(b.nom)));
+  const nbProduits=rows('compta_produits').filter(p=>p.actif!==false).length;
+  const nbDepots=rows('compta_depots').filter(d=>d.actif!==false).length;
   $('tab-documents').innerHTML=
     '<h2>Documents</h2><div id="docMsg"></div>' +
     '<h3>Nouvelle facture</h3>' +
@@ -535,7 +641,7 @@ function renderDocuments(){
     '<div class="grid2">' +
     '<div><label>Exercice</label><select id="dExercice" style="width:100%">'+
       ex.map(e=>'<option value="'+esc(e.id)+'"'+(exObj&&String(e.id)===String(exObj.id)?' selected':'')+'>'+esc(e.annee)+'</option>').join('')+'</select></div>' +
-    '<div><label>Type</label><select id="dType" style="width:100%"><option value="facture_vente">Facture vente</option><option value="facture_achat">Facture achat</option></select></div>' +
+    '<div><label>Type</label><select id="dType" style="width:100%" onchange="changeTypeDocumentDoc()"><option value="facture_vente">Facture vente</option><option value="facture_achat">Facture achat</option></select></div>' +
     '<div><label>Date document</label><input id="dDate" type="date" value="'+esc(dateDef)+'" style="width:100%"></div>' +
     '<div><label>Date échéance</label><input id="dEcheance" type="date" style="width:100%"></div>' +
     '<div class="full"><label>Tiers *</label><select id="dTiers" style="width:100%"><option value="">— Choisir un tiers —</option>'+
@@ -544,7 +650,10 @@ function renderDocuments(){
     '<div><label>Notes</label><input id="dNotes" style="width:100%"></div>' +
     '<div class="full"><label><input type="checkbox" id="dTimbre" style="min-width:0;width:auto" onchange="calcDocument()"> Droit de timbre 0,25% (paiement espèces)</label></div>' +
     '</div>' +
-    '<h3>Lignes</h3><div id="lignesDoc"></div>' +
+    '<h3>Lignes</h3>' +
+    (!nbProduits ? '<div class="warn">Aucun produit actif dans compta_produits. Les lignes Produit sont bloquées en attendant, utilisez Service, Charge, Immobilisation ou Autre.</div>' : '') +
+    (!nbDepots ? '<div class="warn">Aucun dépôt actif dans compta_depots. Les lignes Produit sont bloquées en attendant.</div>' : '') +
+    '<div id="lignesDoc"></div>' +
     '<button class="btn2" onclick="addLigneDoc()">+ Ajouter une ligne</button>' +
     '<p id="docTotaux" style="margin:12px 0"></p>' +
     '<button class="btnG" id="btnSaveDoc" onclick="saveDocument()" style="width:100%;padding:13px">Enregistrer en brouillon</button>' +
@@ -560,6 +669,7 @@ function updateDocumentsList(){
     const lignes=documentLines(d.id).map(l=>
       '<tr><td style="white-space:normal"><b>'+esc(l.designation||'')+'</b>'+
       (l.reference_snapshot?'<div class="small">'+esc(l.reference_snapshot)+'</div>':'')+
+      '<div class="small">'+esc(l.type_ligne||'')+(l.depot_id?' • '+esc(depotLabel(l.depot_id)):'')+'</div>' +
       '<div class="small">'+esc(compteLabel(l.compte_id))+'</div></td>'+
       '<td class="num">'+fmt(l.quantite)+'</td><td class="num">'+fmt(l.montant_ht)+'</td>'+
       '<td class="num">'+fmt(l.montant_tva)+'</td><td class="num">'+fmt(l.montant_ttc)+'</td></tr>');
@@ -582,17 +692,23 @@ function updateDocumentsList(){
 async function saveDocument(){
   const btn=$('btnSaveDoc');
   const lignes=[];
-  document.querySelectorAll('.ligneDoc').forEach((el,i)=>{
+  document.querySelectorAll('.ligneDoc').forEach(el=>{
+    const typeLigne=el.querySelector('.ldType').value || 'autre';
+    const produitId=resolveProduitDoc(el);
+    const depotId=el.querySelector('.ldDepot').value || '';
     const designation=el.querySelector('.ldDesignation').value.trim();
     const compte=resolveCompteDoc(el);
     const q=num(el.querySelector('.ldQte').value);
     const pu=num(el.querySelector('.ldPrix').value);
     const taux=num(el.querySelector('.ldTva').value);
-    if(!designation && !compte && !pu) return;
+    if(!designation && !compte && !pu && !produitId) return;
     const mht=Math.round(q*pu*100)/100;
     const mtva=Math.round(mht*taux)/100;
     lignes.push({
-      ordre:i+1, type_ligne:'produit', produit_id:null, depot_id:null,
+      ordre:lignes.length+1,
+      type_ligne:typeLigne,
+      produit_id:(typeLigne==='produit' || typeLigne==='service') ? (produitId || null) : null,
+      depot_id:(typeLigne==='produit') ? (depotId || null) : null,
       compte_id:compte || null,
       reference_snapshot:el.querySelector('.ldRef').value.trim() || null,
       designation:designation, quantite:q, prix_unitaire_ht:pu,
@@ -608,6 +724,9 @@ async function saveDocument(){
     !tiers ? 'Choisissez un tiers.' :
     lignes.length<1 ? 'Il faut au moins une ligne.' :
     lignes.some(l=>!l.designation) ? 'Chaque ligne doit avoir une désignation.' :
+    lignes.some(l=>l.type_ligne==='produit' && !l.produit_id) ? 'Chaque ligne Produit doit avoir un produit choisi dans la liste.' :
+    lignes.some(l=>l.type_ligne==='produit' && !l.depot_id) ? 'Chaque ligne Produit doit avoir un dépôt.' :
+    ($('dType').value==='facture_vente' && lignes.some(l=>l.type_ligne==='charge' || l.type_ligne==='immobilisation')) ? 'Charge et Immobilisation sont interdites en facture vente.' :
     lignes.some(l=>!l.compte_id) ? 'Chaque ligne doit avoir un compte choisi dans la liste.' :
     lignes.some(l=>l.quantite<=0) ? 'Quantité invalide.' :
     tot.ht<=0 ? 'Total HT invalide.' : '';
