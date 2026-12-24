@@ -684,7 +684,7 @@ function updateDocumentsList(){
       'HT '+fmt(d.total_ht)+' • TVA '+fmt(d.total_tva)+' • TTC <b>'+fmt(d.total_ttc)+'</b>'+
       (num(d.droit_timbre)?' • Timbre '+fmt(d.droit_timbre):'')+'</div>'+
       '<div style="margin-top:8px">'+table([['Désignation'],['Qté',1],['HT',1],['TVA',1],['TTC',1]],lignes,'')+'</div>'+
-      (brouillon?'<div class="row noprint"><button class="btnG" onclick="validateDocument(\''+esc(d.id)+'\')">Valider</button>'+
+      (brouillon?'<div class="row noprint"><button class="btnG" onclick="validateDocument(\''+esc(d.id)+'\',this)">Valider</button>'+
       '<button class="btnR" onclick="deleteDocument(\''+esc(d.id)+'\')">Supprimer</button></div>':'')+
       '</div>';
   }).join('') : '<p class="muted">Aucun document</p>';
@@ -765,14 +765,22 @@ async function saveDocument(){
     btn.disabled=false; btn.textContent='Enregistrer en brouillon';
   }
 }
-async function validateDocument(id){
+async function validateDocument(id, btn){
   if(!confirm('Valider ce document ? L\'écriture comptable sera générée.')) return;
+  if(btn){ btn.disabled=true; btn.textContent='Validation...'; }
   try{
-    await apiWrite('PATCH','compta_documents',{statut:'valide'},'id=eq.'+encodeURIComponent(id));
+    await apiWrite('POST','rpc/compta_valider_document',{
+      p_document_id:id,
+      p_utilisateur:(SESSION && SESSION.email) || 'Admin'
+    });
     await loadAll();
+    const doc=byId('compta_documents',id);
     showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
-    msg('appMsg','Document validé. Vérifiez le Journal.','ok');
-  }catch(e){ msg('appMsg',e.message,'err'); }
+    msg('appMsg','Document validé'+(doc && doc.numero ? ' : '+doc.numero : '')+'. Vérifiez le Journal.','ok');
+  }catch(e){
+    msg('appMsg',e.message,'err');
+    if(btn){ btn.disabled=false; btn.textContent='Valider'; }
+  }
 }
 async function deleteDocument(id){
   if(!confirm('Supprimer ce document brouillon et ses lignes ?')) return;
