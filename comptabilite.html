@@ -797,7 +797,8 @@ function setBalanceMode(mode){
    Situation cumulée de l'exercice jusqu'à la date fin.
    La recherche et la date début sont ignorées : un bilan est une
    situation à une date, pas un mouvement de période.
-   Regroupement par compte général 4 chiffres, classé selon le PCM :
+   Regroupement par compte 3 chiffres du Plan Comptable Marocain
+   (le regroupement 4 chiffres reste dans la Balance), classé selon le PCM :
    classes 1 à 5 dans Actif/Passif, classes 6/7 -> Résultat net. */
 function bilanRubrique(code, solde){
   const c2 = code.slice(0,2), c3 = code.slice(0,3), cl = code.charAt(0);
@@ -874,11 +875,11 @@ function bilanData(){
     .forEach(l=>{
       const compte = byId('compta_comptes', l.compte_id);
       const code = compte ? String(compte.code || '') : '';
-      const key = code4(code) || '?';
-      if(!map[key]) map[key] = {code:key, debit:0, credit:0, details:new Set()};
+      const key = code.slice(0,3) || '?';
+      if(!map[key]) map[key] = {code:key, sample:code, debit:0, credit:0, details:new Set()};
       map[key].debit += num(l.debit);
       map[key].credit += num(l.credit);
-      if(code) map[key].details.add(code8(code));
+      if(code) map[key].details.add(code4(code));
     });
 
   const sections = {
@@ -902,8 +903,7 @@ function bilanData(){
     }
     const r = bilanRubrique(x.code, solde);
     if(!r){ nonClasses.push({code:x.code, solde:solde}); return; }
-    const libelle = compteGeneral4(x.code).libelle
-      || compteLibelle3(x.code.slice(0,3), '');
+    const libelle = compteLibelle3(x.code, compteGeneral4(x.sample || x.code).libelle);
     const rub = sides[r.side][r.section];
     if(!rub[r.rubrique]) rub[r.rubrique] = {order:r.order, label:r.rubrique, lines:[], total:0};
     rub[r.rubrique].lines.push({
@@ -918,7 +918,7 @@ function bilanData(){
     const rub = sides.passif['Financement permanent'];
     if(!rub['Capitaux propres'])
       rub['Capitaux propres'] = {order:11, label:'Capitaux propres', lines:[], total:0};
-    const has119 = rub['Capitaux propres'].lines.some(l=>l.code === '1191' || l.code.startsWith('119'));
+    const has119 = rub['Capitaux propres'].lines.some(l=>l.code === '119');
     rub['Capitaux propres'].lines.push({
       code: has119 ? '—' : '119',
       libelle: 'Résultat net de l\'exercice',
@@ -984,7 +984,7 @@ function renderBilanHtml(){
   const situation = (exObj ? 'Exercice ' + exObj.annee : 'Tous exercices') +
     ($('fFin').value ? ' • situation au ' + dfr($('fFin').value) : ' • toutes les écritures');
   let html = '<p class="small"><b>' + esc(situation) + '</b>. ' +
-    'Comptes regroupés en 4 chiffres et classés <b>Actif / Passif</b> selon les comptes. ' +
+    'Comptes regroupés en <b>3 chiffres</b> du Plan Comptable Marocain et classés <b>Actif / Passif</b>. ' +
     'Les charges et produits (classes 6 et 7) sont dans le <b>Résultat net</b> du Passif.</p>';
   if(searchText() || $('fDebut').value)
     html += '<div class="warn">Pour le Bilan, la <b>Recherche</b> et la <b>Date début</b> sont ignorées : ' +
@@ -998,7 +998,7 @@ function renderBilanHtml(){
     : '<div class="err">Bilan non équilibré : écart Actif - Passif = ' + fmt(diff) + '</div>';
   if(data.soldes.length)
     html += '<p class="small">Comptes soldés masqués (solde 0) : ' +
-      esc(data.soldes.map(x=>x.code + ' ' + (compteGeneral4(x.code).libelle || '')).join(' • ')) + '</p>';
+      esc(data.soldes.map(x=>x.code + ' ' + compteLibelle3(x.code, compteGeneral4(x.sample || x.code).libelle)).join(' • ')) + '</p>';
   if(data.nonClasses.length)
     html += '<div class="warn">Comptes non classés dans le Bilan : ' +
       esc(data.nonClasses.map(x=>x.code + ' (' + fmt(x.solde) + ')').join(' • ')) + '</div>';
