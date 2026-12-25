@@ -1376,7 +1376,34 @@ function changeTypeLigneDoc(sel){
   box.querySelector('.ldProduitLabel').textContent=(type==='produit') ? 'Produit *' : 'Produit (optionnel)';
   if(type!=='produit' && type!=='service') box.querySelector('.produitResults').innerHTML='';
 }
+function tiersCompatibleDocument(t, typeDoc){
+  const type=String((t && t.type) || '').toLowerCase();
+  return typeDoc==='facture_achat'
+    ? (type==='fournisseur' || type==='client_fournisseur')
+    : (type==='client' || type==='client_fournisseur');
+}
+function updateTiersDocumentOptions(){
+  const typeEl=$('dType'), sel=$('dTiers');
+  if(!typeEl || !sel) return;
+  const typeDoc=typeEl.value;
+  const current=sel.value;
+  const tiers=rows('compta_tiers')
+    .filter(t=>tiersCompatibleDocument(t,typeDoc))
+    .slice()
+    .sort((a,b)=>String(a.nom).localeCompare(String(b.nom)));
+  const label=$('dTiersLabel');
+  if(label) label.textContent=(typeDoc==='facture_achat' ? 'Fournisseur *' : 'Client *');
+  sel.innerHTML='<option value="">— '+
+    (typeDoc==='facture_achat' ? 'Choisir un fournisseur' : 'Choisir un client')+
+    ' —</option>'+
+    tiers.map(t=>{
+      const typeLabel=t.type==='client_fournisseur' ? 'client et fournisseur' : t.type;
+      return '<option value="'+esc(t.id)+'">'+esc(t.nom+(typeLabel?' ('+typeLabel+')':''))+'</option>';
+    }).join('');
+  if(current && tiers.some(t=>String(t.id)===String(current))) sel.value=current;
+}
 function changeTypeDocumentDoc(){
+  updateTiersDocumentOptions();
   document.querySelectorAll('.ligneDoc').forEach(el=>{
     const p=byId('compta_produits',resolveProduitDoc(el));
     if(!p) return;
@@ -1468,8 +1495,7 @@ function renderDocuments(){
     '<div><label>Type</label><select id="dType" style="width:100%" onchange="changeTypeDocumentDoc()"><option value="facture_vente">Facture vente</option><option value="facture_achat">Facture achat</option></select></div>' +
     '<div><label>Date document</label><input id="dDate" type="date" value="'+esc(dateDef)+'" style="width:100%"></div>' +
     '<div><label>Date échéance</label><input id="dEcheance" type="date" style="width:100%"></div>' +
-    '<div class="full"><label>Tiers *</label><select id="dTiers" style="width:100%"><option value="">— Choisir un tiers —</option>'+
-      tiers.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.nom+(t.type?' ('+t.type+')':''))+'</option>').join('')+'</select></div>' +
+    '<div class="full"><label id="dTiersLabel">Client *</label><select id="dTiers" style="width:100%"></select></div>' +
     '<div><label>Référence externe</label><input id="dRef" style="width:100%" placeholder="N° facture fournisseur / Sage"></div>' +
     '<div><label>Notes</label><input id="dNotes" style="width:100%"></div>' +
     '<div class="full"><label><input type="checkbox" id="dTimbre" style="min-width:0;width:auto" onchange="calcDocument()"> Droit de timbre 0,25% (paiement espèces)</label></div>' +
@@ -1482,6 +1508,7 @@ function renderDocuments(){
     '<p id="docTotaux" style="margin:12px 0"></p>' +
     '<button class="btnG" id="btnSaveDoc" onclick="saveDocument()" style="width:100%;padding:13px">Enregistrer en brouillon</button>' +
     '<h3 style="margin-top:26px">Documents enregistrés</h3><div id="documentsList"></div>';
+  updateTiersDocumentOptions();
   addLigneDoc();
   updateDocumentsList();
 }
@@ -1549,7 +1576,8 @@ async function saveDocument(){
   const err =
     !$('dExercice').value ? 'Choisissez un exercice.' :
     !$('dDate').value ? 'Entrez la date du document.' :
-    !tiers ? 'Choisissez un tiers.' :
+    !tiers ? ($('dType').value==='facture_achat' ? 'Choisissez un fournisseur.' : 'Choisissez un client.') :
+    !tiersCompatibleDocument(tiers,$('dType').value) ? ($('dType').value==='facture_achat' ? 'Pour une facture achat, choisissez un fournisseur.' : 'Pour une facture vente, choisissez un client.') :
     lignes.length<1 ? 'Il faut au moins une ligne.' :
     lignes.some(l=>!l.designation) ? 'Chaque ligne doit avoir une désignation.' :
     lignes.some(l=>l.type_ligne==='produit' && !l.produit_id) ? 'Chaque ligne Produit doit avoir un produit choisi dans la liste.' :
