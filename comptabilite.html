@@ -1,27 +1,6 @@
 <!DOCTYPE html>
 <html lang="fr">
-<head><style>
-@font-face {
-  font-family: "Optimistic";
-  font-style: normal;
-  font-weight: 400 600;
-  font-display: swap;
-  src: url("/fonts/OptimisticAI_VF_Optimized.woff2") format("woff2");
-}
-@font-face {
-  font-family: "Optimistic Mono";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("/fonts/OptimisticMono_W_TextRegular.woff2") format("woff2");
-}
-:where(html) {
-  font-family: "Optimistic", system-ui, sans-serif;
-}
-:where(code, pre, kbd, samp) {
-  font-family: "Optimistic Mono", ui-monospace, monospace;
-}
-</style>
+<head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CHIMROND SARL — Comptabilité Officielle</title>
@@ -1651,12 +1630,35 @@ async function deleteDocument(id){
 
 function isVente(d){ const t=String(d.type_document||'').toLowerCase(); return t.includes('vente')||t.includes('client'); }
 function isAchat(d){ const t=String(d.type_document||'').toLowerCase(); return t.includes('achat')||t.includes('fournisseur'); }
+function documentEstValide(d){
+  const s=String((d && d.statut) || '').toLowerCase();
+  return s==='valide' || s==='validee' || s==='validé' || s==='validée';
+}
+function documentSigne(d){
+  return String(d.type_document||'').toLowerCase().includes('avoir') ? -1 : 1;
+}
+function tvaDocumentSplit(d){
+  const signe=documentSigne(d);
+  const total=signe*num(d.total_tva);
+  let immo=0;
+  documentLines(d.id).forEach(l=>{
+    const compte=byId('compta_comptes',l.compte_id);
+    const code=compte ? String(compte.code||'') : '';
+    if(String(l.type_ligne||'').toLowerCase()==='immobilisation' || code.startsWith('2')){
+      immo += signe*num(l.montant_tva);
+    }
+  });
+  immo=Math.round(immo*100)/100;
+  return {immo:immo, autres:Math.round((total-immo)*100)/100, total:total};
+}
 function groupDocs(docs){
   const map={};
   docs.forEach(d=>{
+    const signe=documentSigne(d);
+    const tiers=byId('compta_tiers',d.tiers_id);
     const k=d.tiers_nom_snapshot || tiersLabel(d.tiers_id) || 'Sans tiers';
-    if(!map[k]) map[k]={nom:k,ice:d.tiers_ice_snapshot||'',n:0,ht:0,tva:0,ttc:0};
-    map[k].n++; map[k].ht+=num(d.total_ht); map[k].tva+=num(d.total_tva); map[k].ttc+=num(d.total_ttc);
+    if(!map[k]) map[k]={nom:k,ice:d.tiers_ice_snapshot || (tiers && tiers.ice) || '',n:0,ht:0,tva:0,ttc:0};
+    map[k].n++; map[k].ht+=signe*num(d.total_ht); map[k].tva+=signe*num(d.total_tva); map[k].ttc+=signe*num(d.total_ttc);
   });
   return Object.values(map).sort((a,b)=>b.ht-a.ht);
 }
@@ -1669,11 +1671,54 @@ function docsTable(title, docs){
   return '<h3>'+esc(title)+'</h3>'+table([['Tiers'],['ICE'],['Documents',1],['HT',1],['TVA',1],['TTC',1]],body,
     '<td colspan="3">Totaux</td><td class="num">'+fmt(ht)+'</td><td class="num">'+fmt(tva)+'</td><td class="num">'+fmt(ttc)+'</td>');
 }
+function docsDetailTable(title, docs, achat){
+  const sorted=docs.slice().sort((a,b)=>
+    String(a.date_document||'').localeCompare(String(b.date_document||'')) ||
+    String(a.numero||'').localeCompare(String(b.numero||'')));
+  let ht=0,tva=0,ttc=0,tvaImmo=0,tvaAutres=0;
+  const body=sorted.map(d=>{
+    const signe=documentSigne(d);
+    const tiers=byId('compta_tiers',d.tiers_id);
+    const nom=d.tiers_nom_snapshot || tiersLabel(d.tiers_id) || 'Sans tiers';
+    const ice=d.tiers_ice_snapshot || (tiers && tiers.ice) || '';
+    const mht=signe*num(d.total_ht), mtva=signe*num(d.total_tva), mttc=signe*num(d.total_ttc);
+    ht+=mht; tva+=mtva; ttc+=mttc;
+    if(achat){
+      const split=tvaDocumentSplit(d);
+      tvaImmo+=split.immo; tvaAutres+=split.autres;
+      return '<tr><td>'+dfr(d.date_document)+'</td><td>'+esc(d.numero||'')+'</td><td>'+esc(d.reference_externe||'')+
+        '</td><td>'+esc(nom)+'</td><td>'+esc(ice)+'</td><td class="num">'+fmt(mht)+
+        '</td><td class="num">'+(split.immo?fmt(split.immo):'')+'</td><td class="num">'+(split.autres?fmt(split.autres):'')+
+        '</td><td class="num">'+fmt(mtva)+'</td><td class="num">'+fmt(mttc)+'</td></tr>';
+    }
+    return '<tr><td>'+dfr(d.date_document)+'</td><td>'+esc(d.numero||'')+'</td><td>'+esc(d.reference_externe||'')+
+      '</td><td>'+esc(nom)+'</td><td>'+esc(ice)+'</td><td class="num">'+fmt(mht)+
+      '</td><td class="num">'+fmt(mtva)+'</td><td class="num">'+fmt(mttc)+'</td></tr>';
+  });
+  if(achat){
+    return '<h3>'+esc(title)+'</h3>'+table(
+      [['Date'],['Numéro'],['Réf. fournisseur'],['Fournisseur'],['ICE'],['HT',1],['TVA immo',1],['TVA autres',1],['TVA totale',1],['TTC',1]],
+      body,
+      '<td colspan="5">Totaux</td><td class="num">'+fmt(ht)+'</td><td class="num">'+fmt(tvaImmo)+
+      '</td><td class="num">'+fmt(tvaAutres)+'</td><td class="num">'+fmt(tva)+'</td><td class="num">'+fmt(ttc)+'</td>');
+  }
+  return '<h3>'+esc(title)+'</h3>'+table(
+    [['Date'],['Numéro'],['Référence'],['Client'],['ICE'],['HT',1],['TVA',1],['TTC',1]],
+    body,
+    '<td colspan="5">Totaux</td><td class="num">'+fmt(ht)+'</td><td class="num">'+fmt(tva)+'</td><td class="num">'+fmt(ttc)+'</td>');
+}
 function renderDeclarations(){
-  const docs=filteredDocuments();
+  const docsFiltres=filteredDocuments();
+  const docs=docsFiltres.filter(documentEstValide);
+  const nbNonValides=docsFiltres.length-docs.length;
   const ventes=docs.filter(isVente), achats=docs.filter(isAchat);
-  const tvaCol=ventes.reduce((s,d)=>s+num(d.total_tva),0);
-  const tvaDed=achats.reduce((s,d)=>s+num(d.total_tva),0);
+  const tvaCol=ventes.reduce((s,d)=>s+documentSigne(d)*num(d.total_tva),0);
+  const splits=achats.map(tvaDocumentSplit);
+  const tvaImmo=splits.reduce((s,x)=>s+x.immo,0);
+  const tvaAutres=splits.reduce((s,x)=>s+x.autres,0);
+  const tvaDed=tvaImmo+tvaAutres;
+  const diff=Math.round((tvaCol-tvaDed)*100)/100;
+  const resultatLabel=diff>0.005 ? 'TVA à payer' : (diff<-0.005 ? 'Crédit de TVA' : 'TVA nette');
   const ecs={}; filteredEcritures().forEach(e=>ecs[String(e.id)]=e);
   const salaireLines=filteredLines().filter(l=>{
     const c=byId('compta_comptes',l.compte_id);
@@ -1685,14 +1730,20 @@ function renderDeclarations(){
       '</td><td class="num">'+(num(l.debit)?fmt(l.debit):'')+'</td><td class="num">'+(num(l.credit)?fmt(l.credit):'')+'</td></tr>';
   });
   $('tab-declarations').innerHTML='<h2>Déclarations</h2>'+
+    '<p class="small">Seuls les documents <b>validés</b> sont comptés.'+
+    (nbNonValides ? ' Documents non validés exclus : <b>'+nbNonValides+'</b>.' : '')+'</p>'+
     '<div class="grid2">'+
     '<div class="card" style="margin:0"><span class="small">TVA collectée (ventes)</span><h3>'+fmt(tvaCol)+'</h3></div>'+
-    '<div class="card" style="margin:0"><span class="small">TVA déductible (achats)</span><h3>'+fmt(tvaDed)+'</h3></div>'+
-    '<div class="card" style="margin:0"><span class="small">TVA nette</span><h3>'+fmt(tvaCol-tvaDed)+'</h3></div>'+
-    '<div class="card" style="margin:0"><span class="small">Documents vente / achat</span><h3>'+ventes.length+' / '+achats.length+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">TVA déductible immobilisations (34551)</span><h3>'+fmt(tvaImmo)+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">TVA déductible autres charges (34552)</span><h3>'+fmt(tvaAutres)+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">TVA déductible totale</span><h3>'+fmt(tvaDed)+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">'+resultatLabel+'</span><h3>'+fmt(Math.abs(diff))+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">Documents validés vente / achat</span><h3>'+ventes.length+' / '+achats.length+'</h3></div>'+
     '</div>'+
     docsTable('État de vente clientèle', ventes)+
+    docsDetailTable('Détail des ventes', ventes, false)+
     docsTable('Tableau de déduction', achats)+
+    docsDetailTable('Détail du tableau de déduction', achats, true)+
     '<h3>État de salaire</h3><p class="muted">Lignes des comptes 617, 443 et 444 dans la période choisie.</p>'+
     table([['Date'],['Compte'],['Libellé'],['Débit',1],['Crédit',1]], salBody);
 }
@@ -2419,5 +2470,5 @@ window.addEventListener('load', async ()=>{
   }
 });
 </script>
-<script>(function(){var loc=location.href.replace(/#.*$/,"");var ATTR_NAMES=["data-product-id","data-productid","data-product_id","product-id","productid","product_id","data-source-entity-id","source-entity-id","source_entity_id","data-product","data-metadata","data-meta"];var DATASET_KEYS=["productId","productid","product_id","sourceEntityId","sourceentityid","source_entity_id","product","metadata","meta"];function readProductId(value){if(typeof value!=="string"||value.length===0)return null;if(/^[0-9]{6,}$/.test(value))return value;var match=value.match(/(?:product(?:_|-)?id|source(?:_|-)?entity(?:_|-)?id)["'=:\s]+([0-9]{6,})/i);return match?match[1]:null}function extractProductId(start){for(var node=start;node&&node!==document.body;node=node.parentElement){for(var i=0;i<ATTR_NAMES.length;i++){var attrValue=node.getAttribute&&node.getAttribute(ATTR_NAMES[i]);var attrProductId=readProductId(attrValue);if(attrProductId)return attrProductId}var dataset=node.dataset||null;if(dataset){for(var j=0;j<DATASET_KEYS.length;j++){var dataValue=dataset[DATASET_KEYS[j]];var dataProductId=readProductId(dataValue);if(dataProductId)return dataProductId}}}return null}function isInlineMediaSlotElement(node){return !!(node&&node.getAttribute&&node.getAttribute("data-clippy-inline-media-slot")!==null)}function findInlineMediaSlot(start){for(var node=start;node&&node!==document.body;node=node.parentElement){if(isInlineMediaSlotElement(node))return node}return null}function readInlineMediaUrl(node){if(!node)return null;return node.getAttribute&&((node.getAttribute("data-clippy-inline-media-url")||node.getAttribute("data-url")||node.getAttribute("data_url")))||node.href||null}function stripHash(url){return String(url).replace(/#.*$/,"")}function urlsMatch(a,b){if(!a||!b)return false;try{return stripHash(new URL(a,loc).href)===stripHash(new URL(b,loc).href)}catch(_){return stripHash(a)===stripHash(b)}}function isFirstPartyReelUrl(value){try{var url=new URL(value,loc);if(url.protocol!=="https:")return false;var host=url.hostname.toLowerCase();var supported=host==="instagram.com"||host.endsWith(".instagram.com")||host==="facebook.com"||host.endsWith(".facebook.com");return supported&&/\/reels?\//i.test(url.pathname)}catch(_){return false}}function isInlineMediaUrlClick(node,href){var slot=findInlineMediaSlot(node);if(!slot)return false;var slotUrl=readInlineMediaUrl(slot);if(slotUrl)return urlsMatch(href,slotUrl);return isFirstPartyReelUrl(href)}function findDataHref(start){for(var node=start;node&&node!==document.body;node=node.parentElement){if(node.getAttribute){var href=node.getAttribute("data-href")||node.getAttribute("data-url");if(href)return{href:href,node:node}}}return null}var nativeOpen=window.open;window.open=function(url){if(parent!==window&&typeof url==="string"&&/^https?:\/\//.test(url)){if(navigator.userActivation&&navigator.userActivation.isActive)parent.postMessage({type:"ecto:usercontent-link-click",href:url},"*");return null}return nativeOpen?nativeOpen.apply(window,arguments):null};document.addEventListener("click",function(e){var target=e.target instanceof Element?e.target:null;if(!target)return;if(parent===window)return;var a=target.closest?target.closest("a[href]"):null;if(a&&a.href&&/^https?:\/\//.test(a.href)&&a.href.replace(/#.*$/,"")!==loc){if(isInlineMediaUrlClick(a,a.href))return;var productId=extractProductId(target)||extractProductId(a);if(productId){e.preventDefault();parent.postMessage({type:"ecto-artifact-link-click",productId:productId},"*");return}e.preventDefault();parent.postMessage({type:"ecto:usercontent-link-click",href:a.href},"*");return}var dataHref=findDataHref(target);if(dataHref&&/^https?:\/\//.test(dataHref.href)&&dataHref.href.replace(/#.*$/,"")!==loc){if(isInlineMediaUrlClick(dataHref.node,dataHref.href))return;e.preventDefault();parent.postMessage({type:"ecto:usercontent-link-click",href:dataHref.href},"*")}},true)})();</script><script>(function(){var FOCUS_TYPE="ecto:artifact-focus-request";var CLOSE_TYPE="ecto:artifact-close-request";function focusArtifactDocument(){var body=document.body;if(!body)return;try{window.focus();}catch(e){}if(!body.hasAttribute("tabindex"))body.setAttribute("tabindex","-1");try{body.focus({preventScroll:true});}catch(e){try{body.focus();}catch(e2){}}}window.addEventListener("message",function(event){if(event.source!==window.parent)return;var data=event.data;if(!data||typeof data!=="object"||data.type!==FOCUS_TYPE)return;if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",focusArtifactDocument,{once:true});return;}focusArtifactDocument();});window.addEventListener("keydown",function(event){if(event.key!=="Escape")return;window.setTimeout(function(){if(event.defaultPrevented)return;window.parent.postMessage({type:CLOSE_TYPE},"*");},0);});})();</script></body>
+</body>
 </html>
