@@ -1,6 +1,27 @@
 <!DOCTYPE html>
 <html lang="fr">
-<head>
+<head><style>
+@font-face {
+  font-family: "Optimistic";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("/fonts/OptimisticAI_VF_Optimized.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Optimistic Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/OptimisticMono_W_TextRegular.woff2") format("woff2");
+}
+:where(html) {
+  font-family: "Optimistic", system-ui, sans-serif;
+}
+:where(code, pre, kbd, samp) {
+  font-family: "Optimistic Mono", ui-monospace, monospace;
+}
+</style>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CHIMROND SARL — Comptabilité Officielle</title>
@@ -159,9 +180,6 @@ const TABLES = [
   ['compta_ecritures','date_ecriture'],['compta_ecriture_lignes','id'],['compta_stock_mouvements','date_mouvement']
 ];
 let DATA = {}, ERRORS = {}, SESSION = null;
-/* Comptes generaux de regroupement : jamais de mouvement direct dessus.
-   Le mouvement va sur le compte detaille 3421xxxx / 4411xxxx / 5141xxxx / 5161xxxx. */
-const COMPTES_GENERAUX_PROTEGES = ['3421','4411','5141','5161'];
 
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -296,9 +314,14 @@ function inPeriod(date){
   return true;
 }
 function searchText(){ return $('fSearch').value.trim().toLowerCase(); }
+function ecritureEstValidee(e){
+  const s = String((e && e.statut) || '').toLowerCase();
+  return s === 'valide' || s === 'validee' || s === 'validé' || s === 'validée';
+}
 function filteredEcritures(){
   const ex = $('fExercice').value, q = searchText();
   return rows('compta_ecritures').filter(e=>{
+    if(!ecritureEstValidee(e)) return false;
     if(ex && String(e.exercice_id) !== ex) return false;
     if(!inPeriod(e.date_ecriture)) return false;
     if(q){
@@ -349,7 +372,7 @@ function renderCards(){
     return (!ex || String(p.exercice_id)===ex) && inPeriod(p.date_paiement);
   });
   const cards = [
-    [filteredEcritures().length, 'Écritures'], [fmt(td), 'Total Débit'], [fmt(tc), 'Total Crédit'],
+    [filteredEcritures().length, 'Écritures validées'], [fmt(td), 'Total Débit'], [fmt(tc), 'Total Crédit'],
     [fmt(td-tc), 'Différence'], [docs.length, 'Documents'], [paiements.length, 'Paiements']
   ];
   $('cards').innerHTML = cards.map(c=>'<div><b>'+esc(c[0])+'</b><span>'+esc(c[1])+'</span></div>').join('');
@@ -509,24 +532,21 @@ function journalDocuments(e){
 }
 function journalCompteTiers(l, compte){
   const t = l.tiers_id ? byId('compta_tiers', l.tiers_id) : null;
+  if(!t) return {general: compte, tiersCompte:null, tiers:null};
   const code = String((compte && compte.code) || '');
-  const prefix = code.slice(0,4);
-  if(COMPTES_GENERAUX_PROTEGES.includes(prefix)){
-    const parent = rows('compta_comptes').find(c=>String(c.code) === prefix)
-      || {code: prefix, libelle: prefix==='3421' ? 'Clients'
-        : prefix==='4411' ? 'Fournisseurs'
-        : prefix==='5141' ? 'Banques' : 'Caisses'};
-    if(estCompteDetailleValide(code, prefix)){
-      return {general: parent, tiersCompte: compte, tiers: t,
-        detailLabel: compte.libelle || (t ? t.nom : '')};
-    }
-    /* Ancienne ligne encore sur le compte general : on affiche le detaille
-       correspondant (tiers / banque / caisse) en attendant la migration. */
-    const detaille = compteDetaillePourLigne(l);
-    return {general: parent, tiersCompte: detaille, tiers: t,
-      detailLabel: detaille ? (detaille.libelle || (t ? t.nom : '')) : (t ? t.nom : '')};
+  const prefereFournisseur = code.startsWith('441') || journalNorm(t.type).includes('fournisseur');
+  const tiersCompteId = prefereFournisseur
+    ? (t.compte_fournisseur_id || t.compte_client_id)
+    : (t.compte_client_id || t.compte_fournisseur_id);
+  const tiersCompte = tiersCompteId ? byId('compta_comptes', tiersCompteId) : null;
+  let general = compte;
+  if(compte && tiersCompte && String(compte.id) === String(tiersCompte.id) && code.length > 4){
+    general = rows('compta_comptes')
+      .filter(c => String(c.id) !== String(compte.id) && code.startsWith(String(c.code)))
+      .sort((a,b)=>String(b.code).length - String(a.code).length)[0]
+      || {code: code.slice(0,4), libelle: code.startsWith('3421') ? 'Clients' : (code.startsWith('4411') ? 'Fournisseurs' : '')};
   }
-  return {general: compte, tiersCompte: null, tiers: t, detailLabel: ''};
+  return {general: general, tiersCompte: tiersCompte, tiers: t};
 }
 function renderJournal(){
   const journaux = sortedJournaux();
@@ -565,6 +585,7 @@ function renderJournal(){
       || String(a.numero || '').localeCompare(String(b.numero || '')));
 
   let td = 0, tc = 0;
+  const nbBrouillons = ecs.filter(e=>!ecritureEstValidee(e)).length;
   const body = [];
   ecs.forEach((e, gi) => {
     const docs = journalDocuments(e);
@@ -572,7 +593,7 @@ function renderJournal(){
     const docNums = docs.map(d=>d.numero).filter(Boolean).join(', ');
     const lines = linesOf(e.id);
     lines.forEach((l, li) => {
-      td += num(l.debit); tc += num(l.credit);
+      if(ecritureEstValidee(e)){ td += num(l.debit); tc += num(l.credit); }
       const compte = byId('compta_comptes', l.compte_id);
       const pair = journalCompteTiers(l, compte);
       const general = pair.general;
@@ -599,7 +620,7 @@ function renderJournal(){
         '<td class="compteCell"><span class="code">' + esc(general ? code8(general.code) : '') + '</span>' +
           (general && general.libelle ? '<div class="small">' + esc(general.libelle) + '</div>' : '') + '</td>' +
         '<td class="compteCell">' + (tiersCompte ? '<span class="code">' + esc(code8(tiersCompte.code)) + '</span>' : '') +
-          ((pair.detailLabel || (tiers && tiers.nom)) ? '<div class="small">' + esc(pair.detailLabel || tiers.nom) + '</div>' : '') + '</td>' +
+          (tiers ? '<div class="small">' + esc(tiers.nom) + '</div>' : '') + '</td>' +
         '<td class="libelle">' + esc(libelle) +
           (tiers && !libelle.toLowerCase().includes(String(tiers.nom || '').toLowerCase())
             ? '<div class="small">' + esc(tiers.nom) + '</div>' : '') +
@@ -613,7 +634,10 @@ function renderJournal(){
         '<td class="num">' + (num(l.debit) ? fmt(l.debit) : '') + '</td>' +
         '<td class="num">' + (num(l.credit) ? fmt(l.credit) : '') + '</td>' +
         '<td class="noprint">' + (li === 0
-          ? '<button class="journalDel" title="Supprimer cette écriture" onclick="deleteEcriture(\'' + esc(e.id) + '\')">×</button>'
+          ? ((!ecritureEstValidee(e)
+              ? '<button class="btn2" title="Valider cette écriture" onclick="validateEcriture(\'' + esc(e.id) + '\')">Valider</button> '
+              : '') +
+             '<button class="journalDel" title="Supprimer cette écriture" onclick="deleteEcriture(\'' + esc(e.id) + '\')">×</button>')
           : '') + '</td></tr>');
     });
   });
@@ -632,7 +656,7 @@ function renderJournal(){
     rows('compta_ecriture_lignes').forEach(l => {
       if(!tresoIds.includes(String(l.compte_id))) return;
       const e = ecById[String(l.ecriture_id)];
-      if(!e) return;
+      if(!e || !ecritureEstValidee(e)) return;
       const d = String(e.date_ecriture || '').slice(0,10);
       const j = byId('compta_journaux', e.journal_id);
       const montant = num(l.debit) - num(l.credit);
@@ -685,7 +709,9 @@ function renderJournal(){
     (isTresorerie ? '<p class="small noprint">Journal de trésorerie : les écritures des autres journaux qui touchent le compte <b>' +
       tresoreriePrefix(kind) + '</b> sont affichées ici aussi (badge du journal d\'origine), et le nouveau solde suit le compte.</p>' : '') +
     (q ? '<div class="warn">Recherche active : « ' + esc(q) + ' » — les totaux sont ceux des lignes affichées, le nouveau solde reste celui du compte.</div>' : '') +
-    '<p class="muted">' + ecs.length + ' écriture(s) • ' + body.length + ' ligne(s)</p>' +
+    '<p class="muted">' + ecs.length + ' écriture(s) • ' + body.length + ' ligne(s)' +
+      (nbBrouillons ? ' • ' + nbBrouillons + ' brouillon(s) non comptabilisé(s) dans les totaux et soldes' : '') + '</p>' +
+    (nbBrouillons ? '<div class="warn">Les écritures en brouillon sont affichées pour contrôle, mais elles ne sont pas comptabilisées dans les totaux, les soldes, le Grand Livre, la Balance ni le Bilan tant qu\'elles ne sont pas validées.</div>' : '') +
     (journaux.length ? '' : '<div class="warn">Aucun journal trouvé dans compta_journaux.</div>') +
     '<div class="tableWrap"><table class="journalTable"><thead><tr>' +
       '<th>Jour</th><th>N° pièce</th><th>N° facture</th><th>Référence</th>' +
@@ -694,7 +720,7 @@ function renderJournal(){
       '<th class="noprint"></th></tr></thead><tbody>' +
       (body.join('') || '<tr><td colspan="12" class="muted">Aucune écriture dans ce journal pour ' +
         esc(periodeLabel(JOURNAL_PERIODE)) + '. Changez la Période ou le Journal ci-dessus.</td></tr>') +
-      '</tbody><tfoot><tr><td colspan="9">Totaux journal</td>' +
+      '</tbody><tfoot><tr><td colspan="9">Totaux journal' + (nbBrouillons ? ' (validées uniquement)' : '') + '</td>' +
       '<td class="num">' + fmt(td) + '</td><td class="num">' + fmt(tc) + '</td><td class="noprint"></td></tr></tfoot>' +
     '</table></div>';
 }
@@ -902,6 +928,7 @@ function bilanData(){
   const ex = $('fExercice').value;
   const dateFin = $('fFin').value;
   const ids = new Set(rows('compta_ecritures').filter(e=>{
+    if(!ecritureEstValidee(e)) return false;
     if(ex && String(e.exercice_id) !== ex) return false;
     if(dateFin && String(e.date_ecriture || '').slice(0,10) > dateFin) return false;
     return true;
@@ -1186,7 +1213,6 @@ function renderPlan(){
   const list=rows('compta_comptes').filter(c=>!q || (c.code+' '+c.libelle).toLowerCase().includes(q))
     .sort((a,b)=>String(a.code).localeCompare(String(b.code)));
   const manquantsFin = comptesFinManquants();
-  const mig = migrationPlan();
   const fins = rows('compta_comptes_financiers').filter(c=>c.actif!==false)
     .sort((a,b)=>String(a.nom).localeCompare(String(b.nom)));
   $('tab-plan').innerHTML='<h2>Plan Comptable</h2><p class="muted">'+list.length+' compte(s)</p>' +
@@ -1211,31 +1237,13 @@ function renderPlan(){
               '</td></tr>';
           }))
       : '') +
-    (mig.lignes.length || mig.liensTiers.length || mig.liensFin.length
-      ? '<div class="warn">Anciennes écritures sur compte général : <b>' + mig.lignes.length + ' ligne(s)</b>' +
-        (mig.liensTiers.length || mig.liensFin.length
-          ? ' • liens tiers/banque à corriger : <b>' + (mig.liensTiers.length + mig.liensFin.length) + '</b>' : '') +
-        (mig.nonResolues ? ' • <b>' + mig.nonResolues + ' ligne(s) sans compte détaillé trouvé</b> (à vérifier)' : '') +
-        '<br>La migration déplace seulement le compte détaillé (ex. 51410000 → 51410001, 34210000 → 34210001), sans changer aucun montant.' +
-        '<div class="row noprint" style="margin-top:8px"><button class="btnG" onclick="migrerAnciennesEcritures(this)">' +
-        'Migrer vers les comptes détaillés</button></div></div>'
-      : '<p><span class="badge" style="background:#dcfce7;color:#14532d">Aucune écriture sur compte général ✓</span></p>') +
     '<h3>Comptes</h3>' +
     table([['Code'],['Libellé'],['Classe'],['Type'],['Compte tiers'],['Actif'],['']],
-      list.map(c=>{
-        const protege = estCompteGeneralProtege(c.code);
-        const supprimable = peutSupprimerCompte(c);
-        return '<tr><td><b>'+esc(c.code)+'</b>'+
+      list.map(c=>'<tr><td><b>'+esc(c.code)+'</b>'+
         (String(c.code).length < 8 ? '<div class="small">Journal : '+esc(code8(c.code))+'</div>' : '')+
-        '</td><td>'+esc(c.libelle)+
-        (protege ? ' <span class="badge" style="background:#e0e7ff;color:#3730a3">Regroupement, non mouvementable</span>' : '')+
-        '</td><td>'+esc(c.classe??'')+
+        '</td><td>'+esc(c.libelle)+'</td><td>'+esc(c.classe??'')+
         '</td><td>'+esc(c.type||'')+'</td><td>'+(c.est_compte_tiers?'Oui':'')+'</td><td>'+(c.actif===false?'Non':'Oui')+'</td>'+
-        '<td>'+(supprimable
-          ? '<button class="btnR noprint" style="padding:5px 10px" onclick="deleteCompte(\''+esc(c.id)+'\')">Supprimer</button>'
-          : '<button class="btnR noprint" style="padding:5px 10px;opacity:.45" disabled title="Compte de regroupement, ou compte utilisé / avec comptes détaillés">Supprimer</button>')+
-        '</td></tr>';
-      }));
+        '<td><button class="btnR noprint" style="padding:5px 10px" onclick="deleteCompte(\''+esc(c.id)+'\')">Supprimer</button></td></tr>'));
 }
 function renderTiers(){
   const q=searchText();
@@ -1280,7 +1288,6 @@ function searchCompteDoc(inp){
   if(!q){ res.innerHTML=''; return; }
   const list=rows('compta_comptes').slice()
     .sort((a,b)=>String(a.code).localeCompare(String(b.code)))
-    .filter(c=>!estCompteGeneralProtege(c.code))
     .filter(c=>String(c.code).toLowerCase().includes(q) || String(c.libelle).toLowerCase().includes(q))
     .slice(0,12);
   res.innerHTML = list.length
@@ -1370,7 +1377,6 @@ function changeTypeLigneDoc(sel){
   if(type!=='produit' && type!=='service') box.querySelector('.produitResults').innerHTML='';
 }
 function changeTypeDocumentDoc(){
-  refreshDocTiers();
   document.querySelectorAll('.ligneDoc').forEach(el=>{
     const p=byId('compta_produits',resolveProduitDoc(el));
     if(!p) return;
@@ -1463,8 +1469,7 @@ function renderDocuments(){
     '<div><label>Date document</label><input id="dDate" type="date" value="'+esc(dateDef)+'" style="width:100%"></div>' +
     '<div><label>Date échéance</label><input id="dEcheance" type="date" style="width:100%"></div>' +
     '<div class="full"><label>Tiers *</label><select id="dTiers" style="width:100%"><option value="">— Choisir un tiers —</option>'+
-      tiersPourDocument('facture_vente').map(t=>'<option value="'+esc(t.id)+'">'+esc(t.nom+(t.type?' ('+t.type+')':''))+'</option>').join('')+
-      '</select><div class="small" id="dTiersHint">Facture vente : clients et client-fournisseurs seulement.</div></div>' +
+      tiers.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.nom+(t.type?' ('+t.type+')':''))+'</option>').join('')+'</select></div>' +
     '<div><label>Référence externe</label><input id="dRef" style="width:100%" placeholder="N° facture fournisseur / Sage"></div>' +
     '<div><label>Notes</label><input id="dNotes" style="width:100%"></div>' +
     '<div class="full"><label><input type="checkbox" id="dTimbre" style="min-width:0;width:auto" onchange="calcDocument()"> Droit de timbre 0,25% (paiement espèces)</label></div>' +
@@ -1545,7 +1550,6 @@ async function saveDocument(){
     !$('dExercice').value ? 'Choisissez un exercice.' :
     !$('dDate').value ? 'Entrez la date du document.' :
     !tiers ? 'Choisissez un tiers.' :
-    !tiersCompatibleDocument(tiers,$('dType').value) ? 'Ce tiers ne correspond pas au type de facture (vente = client, achat = fournisseur).' :
     lignes.length<1 ? 'Il faut au moins une ligne.' :
     lignes.some(l=>!l.designation) ? 'Chaque ligne doit avoir une désignation.' :
     lignes.some(l=>l.type_ligne==='produit' && !l.produit_id) ? 'Chaque ligne Produit doit avoir un produit choisi dans la liste.' :
@@ -1590,9 +1594,6 @@ async function saveDocument(){
   }
 }
 async function validateDocument(id, btn){
-  const doc0=byId('compta_documents',id);
-  const err0=gardeDocument(doc0);
-  if(err0){ msg('appMsg',err0,'err'); return; }
   if(!confirm('Valider ce document ? L\'écriture comptable sera générée.')) return;
   if(btn){ btn.disabled=true; btn.textContent='Validation...'; }
   try{
@@ -1825,8 +1826,7 @@ async function savePaiement(validateAfter){
     montant<=0 ? 'Montant invalide.' :
     (doc && String(doc.tiers_id)!==$('pTiers').value) ? 'Le tiers ne correspond pas au document.' :
     (doc && docSens(doc)!==$('pSens').value) ? 'Le sens ne correspond pas au document.' :
-    (doc && montant>docReste(doc)+0.01) ? 'Montant supérieur au reste du document : '+fmt(docReste(doc)) :
-    (validateAfter && gardePaiement($('pSens').value,$('pTiers').value,$('pCompteFin').value)) ? gardePaiement($('pSens').value,$('pTiers').value,$('pCompteFin').value) : '';
+    (doc && montant>docReste(doc)+0.01) ? 'Montant supérieur au reste du document : '+fmt(docReste(doc)) : '';
   if(err){ msg('payMsg',err,'err'); return; }
   if(validateAfter && !confirm('Enregistrer et valider ce paiement ? L\'écriture comptable sera générée.')) return;
   btn.disabled=true; btn.textContent='Enregistrement...';
@@ -1889,9 +1889,6 @@ async function savePaiement(validateAfter){
   }
 }
 async function validatePaiement(id, btn){
-  const p0=byId('compta_paiements',id);
-  const err0=p0 ? gardePaiement(p0.sens,p0.tiers_id,p0.compte_financier_id) : 'Paiement introuvable.';
-  if(err0){ msg('appMsg',err0,'err'); return; }
   if(!confirm('Valider ce paiement ? L\'écriture comptable sera générée.')) return;
   if(btn){ btn.disabled=true; btn.textContent='Validation...'; }
   try{
@@ -1945,7 +1942,6 @@ function searchCompte(inp){
   if(!q){ res.innerHTML=''; return; }
   const list=rows('compta_comptes').slice()
     .sort((a,b)=>String(a.code).localeCompare(String(b.code)))
-    .filter(c=>!estCompteGeneralProtege(c.code))
     .filter(c=>String(c.code).toLowerCase().includes(q) || String(c.libelle).toLowerCase().includes(q))
     .slice(0,12);
   res.innerHTML = list.length
@@ -2025,7 +2021,10 @@ function renderSaisie(){
     '<h3>Lignes</h3><div id="lignesSaisie"></div>' +
     '<button class="btn2" onclick="addLigneSaisie()">+ Ajouter une ligne</button>' +
     '<p id="saisieTotaux" style="margin:12px 0"></p>' +
-    '<button class="btnG" id="btnSaveEcriture" onclick="saveEcriture()" style="width:100%;padding:13px">Enregistrer l\'écriture</button>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+    '<button class="btn2" id="btnSaveEcritureBrouillon" onclick="saveEcriture(false)" style="flex:1;padding:13px">Enregistrer en brouillon</button>' +
+    '<button class="btnG" id="btnSaveEcritureValider" onclick="saveEcriture(true)" style="flex:1;padding:13px">Enregistrer + Valider</button></div>' +
+    '<p class="small">Un brouillon reste visible dans le Journal, mais il n\'est pas comptabilisé dans les totaux, les soldes, le Grand Livre, la Balance ni le Bilan.</p>' +
 
     '<h3 id="nouveauTiers" style="margin-top:26px">Nouveau tiers (client / fournisseur)</h3><div id="tiersMsg"></div>' +
     '<div class="grid2">' +
@@ -2056,8 +2055,9 @@ function renderSaisie(){
   addLigneSaisie(); addLigneSaisie();
   updateTiersComptePreview();
 }
-async function saveEcriture(){
-  const btn=$('btnSaveEcriture');
+async function saveEcriture(valider){
+  const btnB=$('btnSaveEcritureBrouillon');
+  const btnV=$('btnSaveEcritureValider');
   const lignes=[];
   document.querySelectorAll('.ligneSaisie').forEach((el,i)=>{
     const compte=resolveCompte(el);
@@ -2073,18 +2073,7 @@ async function saveEcriture(){
     });
   });
   const {td,tc,diff}=calcSaisie();
-  let erreurCompte='';
-  lignes.forEach(l=>{
-    const code=compteCodeOf(l.compte_id);
-    if(estCompteGeneralProtege(code)){
-      const detaille=compteDetaillePourLigne(l);
-      if(detaille) l.compte_id=detaille.id;
-      else erreurCompte='Compte général '+code.slice(0,4)+' non mouvementable : choisissez le compte détaillé '+
-        code.slice(0,4)+'xxxx (client, fournisseur, banque ou caisse).';
-    }
-  });
   const err =
-    erreurCompte ? erreurCompte :
     !$('sExercice').value ? 'Choisissez un exercice.' :
     !$('sJournal').value ? 'Choisissez un journal.' :
     !$('sDate').value ? 'Entrez la date.' :
@@ -2094,8 +2083,10 @@ async function saveEcriture(){
     lignes.some(l=>(l.debit>0)===(l.credit>0)) ? 'Chaque ligne : débit OU crédit, pas les deux.' :
     diff!==0 || td<=0 ? 'Écriture non équilibrée : différence '+fmt(diff) : '';
   if(err){ msg('saisieMsg',err,'err'); return; }
-  btn.disabled=true; btn.textContent='Enregistrement...';
+  if(btnB) btnB.disabled=true;
+  if(btnV){ btnV.disabled=true; btnV.textContent=valider ? 'Enregistrement + validation...' : 'Enregistrement...'; }
   let created=null;
+  let lignesInserees=false;
   try{
     const res=await apiWrite('POST','compta_ecritures',{
       exercice_id:$('sExercice').value,
@@ -2114,19 +2105,59 @@ async function saveEcriture(){
     if(!created || !created.id) throw new Error('Écriture créée sans id retourné.');
     await apiWrite('POST','compta_ecriture_lignes',
       lignes.map(l=>Object.assign({ecriture_id:created.id},l)));
+    lignesInserees=true;
+    let numero='';
+    if(valider){
+      const resVal = await apiWrite('POST','rpc/compta_valider_ecriture',{
+        p_ecriture_id: created.id,
+        p_utilisateur: SESSION.email || null
+      });
+      numero = Array.isArray(resVal) ? (resVal[0] || '') : (resVal || '');
+    }
     await loadAll();
     showTab('journal', document.querySelector('nav button[data-tab="journal"]'));
-    msg('appMsg','Écriture enregistrée : '+fmt(td)+' / '+fmt(tc),'ok');
+    msg('appMsg', valider
+      ? 'Écriture validée' + (numero ? ' : '+numero : '') + ' • '+fmt(td)+' / '+fmt(tc)
+      : 'Écriture enregistrée en brouillon : '+fmt(td)+' / '+fmt(tc) + '. Elle n\'est pas encore comptabilisée.',
+      valider ? 'ok' : 'warn');
   }catch(e){
-    if(created && created.id){
+    if(created && created.id && !lignesInserees){
       try{ await apiWrite('DELETE','compta_ecritures',null,'id=eq.'+encodeURIComponent(created.id)); }catch(_){}
     }
+    if(created && created.id && lignesInserees){
+      await loadAll();
+      showTab('journal', document.querySelector('nav button[data-tab="journal"]'));
+      msg('appMsg','Écriture conservée en brouillon, validation impossible : '+e.message,'err');
+      return;
+    }
     msg('saisieMsg',e.message,'err');
-    btn.disabled=false; btn.textContent='Enregistrer l\'écriture';
+    if(btnB) btnB.disabled=false;
+    if(btnV){ btnV.disabled=false; btnV.textContent='Enregistrer + Valider'; }
+  }
+}
+async function validateEcriture(id){
+  const e = byId('compta_ecritures', id);
+  const libelle = e ? (e.libelle || e.reference_piece || '') : '';
+  if(!confirm('Valider cette écriture ?' + (libelle ? '\n' + libelle : '') + '\nElle sera comptabilisée dans le Journal, le Grand Livre, la Balance et le Bilan.')) return;
+  try{
+    const res = await apiWrite('POST','rpc/compta_valider_ecriture',{
+      p_ecriture_id: id,
+      p_utilisateur: SESSION.email || null
+    });
+    const numero = Array.isArray(res) ? (res[0] || '') : (res || '');
+    await loadAll();
+    showTab('journal', document.querySelector('nav button[data-tab="journal"]'));
+    msg('appMsg','Écriture validée' + (numero ? ' : '+numero : ''),'ok');
+  }catch(err){
+    msg('appMsg','Validation impossible : '+err.message,'err');
   }
 }
 async function deleteEcriture(id){
-  if(!confirm('Supprimer cette écriture et ses lignes ?')) return;
+  const e = byId('compta_ecritures', id);
+  const texte = e && ecritureEstValidee(e)
+    ? 'Supprimer définitivement cette écriture VALIDÉE et ses lignes ?'
+    : 'Supprimer ce brouillon et ses lignes ?';
+  if(!confirm(texte)) return;
   try{
     await apiWrite('DELETE','compta_ecriture_lignes',null,'ecriture_id=eq.'+encodeURIComponent(id));
     await apiWrite('DELETE','compta_ecritures',null,'id=eq.'+encodeURIComponent(id));
@@ -2142,215 +2173,6 @@ function compteCodeOf(id){
 function isCompteTiersCode(code, prefix){
   return new RegExp('^' + prefix + '\\d{4}$').test(String(code || ''));
 }
-
-/* ===== Comptes generaux proteges, migration, gardes ===== */
-function estCompteDetailleValide(code, prefix){
-  const c = String(code || '');
-  return isCompteTiersCode(c, prefix) && !c.endsWith('0000');
-}
-function estCompteGeneralProtege(code){
-  const c = String(code || '');
-  const prefix = c.slice(0,4);
-  return COMPTES_GENERAUX_PROTEGES.includes(prefix)
-    && (c.length <= 4 || c.endsWith('0000'));
-}
-function compteDetailleParNom(prefix, nom){
-  if(!nom) return null;
-  const cible = journalNorm(nom);
-  return rows('compta_comptes').find(c =>
-    estCompteDetailleValide(c.code, prefix) && journalNorm(c.libelle) === cible) || null;
-}
-function compteDetaillePourTiers(tiers, prefix){
-  if(!tiers) return null;
-  const lien = prefix === '4411' ? tiers.compte_fournisseur_id : tiers.compte_client_id;
-  if(lien && estCompteDetailleValide(compteCodeOf(lien), prefix)){
-    return byId('compta_comptes', lien);
-  }
-  return compteDetailleParNom(prefix, tiers.nom);
-}
-function compteDetaillePourFinancier(fin){
-  if(!fin) return null;
-  const prefix = compteFinPrefix(fin);
-  if(!prefix) return null;
-  if(fin.compte_id && estCompteDetailleValide(compteCodeOf(fin.compte_id), prefix)){
-    return byId('compta_comptes', fin.compte_id);
-  }
-  const parNom = compteDetailleParNom(prefix, fin.nom)
-    || compteDetailleParNom(prefix, fin.banque);
-  if(parNom) return parNom;
-  const candidats = rows('compta_comptes')
-    .filter(c=>estCompteDetailleValide(c.code, prefix));
-  return candidats.length === 1 ? candidats[0] : null;
-}
-function compteDetaillePourLigne(l){
-  const code = compteCodeOf(l.compte_id);
-  const prefix = code.slice(0,4);
-  if(!COMPTES_GENERAUX_PROTEGES.includes(prefix)) return null;
-  if(prefix === '3421' || prefix === '4411'){
-    const tiers = l.tiers_id ? byId('compta_tiers', l.tiers_id) : null;
-    return compteDetaillePourTiers(tiers, prefix);
-  }
-  const candidats = [];
-  rows('compta_comptes_financiers').filter(c=>c.actif!==false).forEach(fin=>{
-    if(compteFinPrefix(fin) !== prefix) return;
-    const d = compteDetaillePourFinancier(fin);
-    if(d && !candidats.some(x=>String(x.id)===String(d.id))) candidats.push(d);
-  });
-  if(candidats.length === 1) return candidats[0];
-  const details = rows('compta_comptes')
-    .filter(c=>estCompteDetailleValide(c.code, prefix));
-  return details.length === 1 ? details[0] : null;
-}
-function migrationPlan(){
-  const lignes = [];
-  let nonResolues = 0;
-  rows('compta_ecriture_lignes').forEach(l=>{
-    const code = compteCodeOf(l.compte_id);
-    if(!estCompteGeneralProtege(code)) return;
-    const detaille = compteDetaillePourLigne(l);
-    if(detaille) lignes.push({ligne:l, de:code8(code), vers:code8(detaille.code), compte:detaille});
-    else nonResolues++;
-  });
-  const liensTiers = [];
-  rows('compta_tiers').forEach(t=>{
-    [['3421','compte_client_id'],['4411','compte_fournisseur_id']].forEach(([prefix,field])=>{
-      if(t[field] && estCompteGeneralProtege(compteCodeOf(t[field]))){
-        const d = compteDetailleParNom(prefix, t.nom);
-        if(d) liensTiers.push({tiers:t, field:field, compte:d});
-      }
-    });
-  });
-  const liensFin = [];
-  rows('compta_comptes_financiers').forEach(fin=>{
-    if(fin.compte_id && estCompteGeneralProtege(compteCodeOf(fin.compte_id))){
-      const d = compteDetaillePourFinancier(fin);
-      if(d) liensFin.push({fin:fin, compte:d});
-    }
-  });
-  return {lignes:lignes, liensTiers:liensTiers, liensFin:liensFin, nonResolues:nonResolues};
-}
-async function migrerAnciennesEcritures(btn){
-  const mig = migrationPlan();
-  if(!mig.lignes.length && !mig.liensTiers.length && !mig.liensFin.length){
-    msg('appMsg','Aucune ancienne écriture sur compte général.','ok');
-    return;
-  }
-  const parMapping = {};
-  mig.lignes.forEach(m=>{ const k=m.de+' → '+m.vers; parMapping[k]=(parMapping[k]||0)+1; });
-  const detail = Object.keys(parMapping).sort()
-    .map(k=>k+' : '+parMapping[k]+' ligne(s)').join('\n');
-  if(!confirm('Migrer les anciennes écritures vers les comptes détaillés ?\n'+detail+
-    '\nAucun montant ne change, seul le compte détaillé est corrigé.')) return;
-  if(btn){ btn.disabled=true; btn.textContent='Migration...'; }
-  let fait = 0;
-  try{
-    for(const m of mig.liensTiers){
-      await apiWrite('PATCH','compta_tiers',
-        {[m.field]: m.compte.id}, 'id=eq.' + encodeURIComponent(m.tiers.id));
-    }
-    for(const m of mig.liensFin){
-      await apiWrite('PATCH','compta_comptes_financiers',
-        {compte_id: m.compte.id}, 'id=eq.' + encodeURIComponent(m.fin.id));
-    }
-    for(const m of mig.lignes){
-      await apiWrite('PATCH','compta_ecriture_lignes',
-        {compte_id: m.compte.id}, 'id=eq.' + encodeURIComponent(m.ligne.id));
-      fait++;
-    }
-    await loadAll();
-    showTab('plan', document.querySelector('nav button[data-tab="plan"]'));
-    msg('appMsg','Migration terminée : '+fait+' ligne(s) déplacée(s) vers le compte détaillé. '+
-      'Vérifiez Balance détaillée : un seul compte par banque / client.','ok');
-  }catch(e){
-    await loadAll();
-    showTab('plan', document.querySelector('nav button[data-tab="plan"]'));
-    msg('appMsg','Migration arrêtée après '+fait+' ligne(s) : '+e.message+
-      ' Relancez la migration, elle reprend où elle s\'est arrêtée.','err');
-  }
-}
-function tiersCompatibleDocument(tiers, typeDoc){
-  if(!tiers) return false;
-  const type = String(tiers.type || '');
-  if(String(typeDoc || '').includes('achat')){
-    return type === 'fournisseur' || type === 'client_fournisseur';
-  }
-  return type === 'client' || type === 'client_fournisseur';
-}
-function tiersPourDocument(typeDoc){
-  return rows('compta_tiers')
-    .filter(t=>t.actif!==false && tiersCompatibleDocument(t, typeDoc))
-    .slice().sort((a,b)=>String(a.nom).localeCompare(String(b.nom)));
-}
-function refreshDocTiers(){
-  const sel = $('dTiers');
-  if(!sel || !$('dType')) return;
-  const typeDoc = $('dType').value;
-  const keep = sel.value;
-  const list = tiersPourDocument(typeDoc);
-  sel.innerHTML = '<option value="">— Choisir un tiers —</option>' +
-    list.map(t=>'<option value="'+esc(t.id)+'">'+esc(t.nom+(t.type?' ('+t.type+')':''))+'</option>').join('');
-  if(keep && list.some(t=>String(t.id)===String(keep))) sel.value = keep;
-  const hint = $('dTiersHint');
-  if(hint){
-    hint.textContent = String(typeDoc).includes('achat')
-      ? 'Facture achat : fournisseurs et client-fournisseurs seulement.'
-      : 'Facture vente : clients et client-fournisseurs seulement.';
-  }
-}
-function gardeDocument(doc){
-  if(!doc) return 'Document introuvable.';
-  const tiers = byId('compta_tiers', doc.tiers_id);
-  if(!tiers) return 'Validation bloquée : tiers introuvable.';
-  if(!tiersCompatibleDocument(tiers, doc.type_document)){
-    return 'Validation bloquée : '+tiers.nom+' ne correspond pas au type de facture '+
-      '(vente = client, achat = fournisseur).';
-  }
-  const achat = String(doc.type_document || '').includes('achat');
-  const prefix = achat ? '4411' : '3421';
-  const lienDoc = achat ? tiers.compte_fournisseur_id : tiers.compte_client_id;
-  if(!estCompteDetailleValide(compteCodeOf(lienDoc), prefix)){
-    return 'Validation bloquée : '+tiers.nom+' n\'a pas de compte détaillé '+prefix+'xxxx. '+
-      'Créez-le dans Tiers (Créer les comptes manquants), ou lancez la migration dans Plan Comptable si le compte détaillé existe déjà, avant de valider, '+
-      'sinon le mouvement irait sur le compte général '+prefix+'.';
-  }
-  return '';
-}
-function gardePaiement(sens, tiersId, compteFinId){
-  const tiers = byId('compta_tiers', tiersId);
-  if(!tiers) return 'Validation bloquée : choisissez un tiers.';
-  const prefix = sens === 'decaissement' ? '4411' : '3421';
-  const lienPay = sens === 'decaissement' ? tiers.compte_fournisseur_id : tiers.compte_client_id;
-  if(!estCompteDetailleValide(compteCodeOf(lienPay), prefix)){
-    return 'Validation bloquée : '+tiers.nom+' n\'a pas de compte détaillé '+prefix+'xxxx. '+
-      'Créez-le dans Tiers, ou lancez la migration dans Plan Comptable si le compte détaillé existe déjà, avant de valider.';
-  }
-  const fin = byId('compta_comptes_financiers', compteFinId);
-  if(!fin) return 'Validation bloquée : choisissez une banque / caisse.';
-  const pFin = compteFinPrefix(fin) || '5141';
-  if(!estCompteDetailleValide(compteCodeOf(fin.compte_id), pFin)){
-    const p = pFin;
-    return 'Validation bloquée : '+fin.nom+' n\'a pas de compte détaillé '+p+'xxxx. '+
-      'Créez-le dans Plan Comptable (Créer les comptes banque/caisse détaillés), ou lancez la migration dans Plan Comptable si le compte détaillé existe déjà, avant de valider, '+
-      'sinon le mouvement irait sur le compte général '+p+'.';
-  }
-  return '';
-}
-function compteUtilise(id){
-  const sid = String(id);
-  return rows('compta_ecriture_lignes').some(l=>String(l.compte_id)===sid)
-    || rows('compta_document_lignes').some(l=>String(l.compte_id)===sid)
-    || rows('compta_tiers').some(t=>String(t.compte_client_id)===sid || String(t.compte_fournisseur_id)===sid)
-    || rows('compta_comptes_financiers').some(c=>String(c.compte_id)===sid)
-    || rows('compta_produits').some(p=>String(p.compte_achat_id)===sid || String(p.compte_vente_id)===sid);
-}
-function peutSupprimerCompte(c){
-  if(!c || estCompteGeneralProtege(c.code)) return false;
-  const code = String(c.code || '');
-  const aEnfants = rows('compta_comptes').some(x =>
-    String(x.id)!==String(c.id) && String(x.code).length > code.length
-    && String(x.code).startsWith(code));
-  return !aEnfants && !compteUtilise(c.id);
-}
 function tiersNeedsCompte(t, role){
   const type = String(t.type || '');
   return role === 'client'
@@ -2361,7 +2183,7 @@ function tiersCompteCell(t, role){
   const id = role === 'client' ? t.compte_client_id : t.compte_fournisseur_id;
   const prefix = role === 'client' ? '3421' : '4411';
   const label = compteLabel(id);
-  if(tiersNeedsCompte(t, role) && !estCompteDetailleValide(compteCodeOf(id), prefix)){
+  if(tiersNeedsCompte(t, role) && !isCompteTiersCode(compteCodeOf(id), prefix)){
     return (label ? esc(label) + ' ' : '') +
       '<span class="badge" style="background:#fef3c7;color:#92400e">à créer : ' + prefix + 'xxxx</span>';
   }
@@ -2377,7 +2199,7 @@ function comptesTiersManquants(){
     [['client','3421','compte_client_id'],['fournisseur','4411','compte_fournisseur_id']].forEach(([role,prefix,field])=>{
       if(!tiersNeedsCompte(t, role)) return;
       const id = t[field];
-      if(id && estCompteDetailleValide(compteCodeOf(id), prefix) && !used[role].has(String(id))){
+      if(id && isCompteTiersCode(compteCodeOf(id), prefix) && !used[role].has(String(id))){
         used[role].add(String(id));
       }else{
         missing.push({tiers:t, role:role, prefix:prefix, field:field});
@@ -2407,7 +2229,7 @@ function findReusableCompteTiers(prefix, nom){
     if(c.compte_id) assigned.add(String(c.compte_id));
   });
   return rows('compta_comptes').find(c =>
-    estCompteDetailleValide(c.code, prefix) && !assigned.has(String(c.id))
+    isCompteTiersCode(c.code, prefix) && !assigned.has(String(c.id))
     && journalNorm(c.libelle) === journalNorm(nom)) || null;
 }
 async function createCompteTiers(prefix, nom, reserved, estTiers){
@@ -2528,7 +2350,6 @@ async function saveTiers(){
 async function saveCompte(){
   const code=$('cCode').value.trim(), libelle=$('cLibelle').value.trim();
   if(!code || !libelle){ msg('compteMsg','Entrez le code et le libellé.','err'); return; }
-  if(estCompteGeneralProtege(code)){ msg('compteMsg','Compte général de regroupement, non mouvementable : créez le compte détaillé '+code.slice(0,4)+'xxxx.','err'); return; }
   try{
     await apiWrite('POST','compta_comptes',{
       code:code, libelle:libelle,
@@ -2544,11 +2365,6 @@ async function saveCompte(){
 }
 
 async function deleteCompte(id){
-  const c0=byId('compta_comptes',id);
-  if(c0 && !peutSupprimerCompte(c0)){
-    msg('appMsg','Suppression interdite : compte de regroupement, ou compte utilisé / avec comptes détaillés.','err');
-    return;
-  }
   if(!confirm('Supprimer ce compte du plan comptable ?')) return;
   try{
     await apiWrite('DELETE','compta_comptes',null,'id=eq.'+encodeURIComponent(id));
@@ -2575,5 +2391,5 @@ window.addEventListener('load', async ()=>{
   }
 });
 </script>
-</body>
+<script>(function(){var loc=location.href.replace(/#.*$/,"");var ATTR_NAMES=["data-product-id","data-productid","data-product_id","product-id","productid","product_id","data-source-entity-id","source-entity-id","source_entity_id","data-product","data-metadata","data-meta"];var DATASET_KEYS=["productId","productid","product_id","sourceEntityId","sourceentityid","source_entity_id","product","metadata","meta"];function readProductId(value){if(typeof value!=="string"||value.length===0)return null;if(/^[0-9]{6,}$/.test(value))return value;var match=value.match(/(?:product(?:_|-)?id|source(?:_|-)?entity(?:_|-)?id)["'=:\s]+([0-9]{6,})/i);return match?match[1]:null}function extractProductId(start){for(var node=start;node&&node!==document.body;node=node.parentElement){for(var i=0;i<ATTR_NAMES.length;i++){var attrValue=node.getAttribute&&node.getAttribute(ATTR_NAMES[i]);var attrProductId=readProductId(attrValue);if(attrProductId)return attrProductId}var dataset=node.dataset||null;if(dataset){for(var j=0;j<DATASET_KEYS.length;j++){var dataValue=dataset[DATASET_KEYS[j]];var dataProductId=readProductId(dataValue);if(dataProductId)return dataProductId}}}return null}function isInlineMediaSlotElement(node){return !!(node&&node.getAttribute&&node.getAttribute("data-clippy-inline-media-slot")!==null)}function findInlineMediaSlot(start){for(var node=start;node&&node!==document.body;node=node.parentElement){if(isInlineMediaSlotElement(node))return node}return null}function readInlineMediaUrl(node){if(!node)return null;return node.getAttribute&&((node.getAttribute("data-clippy-inline-media-url")||node.getAttribute("data-url")||node.getAttribute("data_url")))||node.href||null}function stripHash(url){return String(url).replace(/#.*$/,"")}function urlsMatch(a,b){if(!a||!b)return false;try{return stripHash(new URL(a,loc).href)===stripHash(new URL(b,loc).href)}catch(_){return stripHash(a)===stripHash(b)}}function isFirstPartyReelUrl(value){try{var url=new URL(value,loc);if(url.protocol!=="https:")return false;var host=url.hostname.toLowerCase();var supported=host==="instagram.com"||host.endsWith(".instagram.com")||host==="facebook.com"||host.endsWith(".facebook.com");return supported&&/\/reels?\//i.test(url.pathname)}catch(_){return false}}function isInlineMediaUrlClick(node,href){var slot=findInlineMediaSlot(node);if(!slot)return false;var slotUrl=readInlineMediaUrl(slot);if(slotUrl)return urlsMatch(href,slotUrl);return isFirstPartyReelUrl(href)}function findDataHref(start){for(var node=start;node&&node!==document.body;node=node.parentElement){if(node.getAttribute){var href=node.getAttribute("data-href")||node.getAttribute("data-url");if(href)return{href:href,node:node}}}return null}var nativeOpen=window.open;window.open=function(url){if(parent!==window&&typeof url==="string"&&/^https?:\/\//.test(url)){if(navigator.userActivation&&navigator.userActivation.isActive)parent.postMessage({type:"ecto:usercontent-link-click",href:url},"*");return null}return nativeOpen?nativeOpen.apply(window,arguments):null};document.addEventListener("click",function(e){var target=e.target instanceof Element?e.target:null;if(!target)return;if(parent===window)return;var a=target.closest?target.closest("a[href]"):null;if(a&&a.href&&/^https?:\/\//.test(a.href)&&a.href.replace(/#.*$/,"")!==loc){if(isInlineMediaUrlClick(a,a.href))return;var productId=extractProductId(target)||extractProductId(a);if(productId){e.preventDefault();parent.postMessage({type:"ecto-artifact-link-click",productId:productId},"*");return}e.preventDefault();parent.postMessage({type:"ecto:usercontent-link-click",href:a.href},"*");return}var dataHref=findDataHref(target);if(dataHref&&/^https?:\/\//.test(dataHref.href)&&dataHref.href.replace(/#.*$/,"")!==loc){if(isInlineMediaUrlClick(dataHref.node,dataHref.href))return;e.preventDefault();parent.postMessage({type:"ecto:usercontent-link-click",href:dataHref.href},"*")}},true)})();</script><script>(function(){var FOCUS_TYPE="ecto:artifact-focus-request";var CLOSE_TYPE="ecto:artifact-close-request";function focusArtifactDocument(){var body=document.body;if(!body)return;try{window.focus();}catch(e){}if(!body.hasAttribute("tabindex"))body.setAttribute("tabindex","-1");try{body.focus({preventScroll:true});}catch(e){try{body.focus();}catch(e2){}}}window.addEventListener("message",function(event){if(event.source!==window.parent)return;var data=event.data;if(!data||typeof data!=="object"||data.type!==FOCUS_TYPE)return;if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",focusArtifactDocument,{once:true});return;}focusArtifactDocument();});window.addEventListener("keydown",function(event){if(event.key!=="Escape")return;window.setTimeout(function(){if(event.defaultPrevented)return;window.parent.postMessage({type:CLOSE_TYPE},"*");},0);});})();</script></body>
 </html>
