@@ -293,7 +293,7 @@ function filteredEcritures(){
     if(q){
       const hay = [e.numero,e.reference_piece,e.libelle,e.statut,journalLabel(e.journal_id)].join(' ').toLowerCase();
       const lines = rows('compta_ecriture_lignes').filter(l=>String(l.ecriture_id)===String(e.id));
-      const hay2 = lines.map(l=>compteLabel(l.compte_id)+' '+tiersLabel(l.tiers_id)+' '+(l.libelle||'')).join(' ').toLowerCase();
+      const hay2 = lines.map(l=>compteLabel(l.compte_id)+' '+code8(compteCodeOf(l.compte_id))+' '+tiersLabel(l.tiers_id)+' '+(l.libelle||'')).join(' ').toLowerCase();
       if(!(hay+' '+hay2).includes(q)) return false;
     }
     return true;
@@ -417,7 +417,7 @@ function ecritureMatchesSearch(e, q){
     journalLabel(e.journal_id), doc && doc.numero, doc && doc.tiers_nom_snapshot,
     pay && pay.numero, pay && pay.reference].join(' ').toLowerCase();
   const hay2 = linesOf(e.id).map(l =>
-    compteLabel(l.compte_id) + ' ' + tiersLabel(l.tiers_id) + ' ' + (l.libelle || '') + ' ' + (l.reference_piece || '')
+    compteLabel(l.compte_id) + ' ' + code8(compteCodeOf(l.compte_id)) + ' ' + tiersLabel(l.tiers_id) + ' ' + (l.libelle || '') + ' ' + (l.reference_piece || '')
   ).join(' ').toLowerCase();
   return (hay + ' ' + hay2).includes(q);
 }
@@ -541,9 +541,9 @@ function renderJournal(){
         '<td title="' + esc(e.numero || '') + '">' + esc(nPiece) + '</td>' +
         '<td>' + esc(docNums) + '</td>' +
         '<td>' + esc(reference) + '</td>' +
-        '<td class="compteCell"><span class="code">' + esc(general ? general.code : '') + '</span>' +
+        '<td class="compteCell"><span class="code">' + esc(general ? code8(general.code) : '') + '</span>' +
           (general && general.libelle ? '<div class="small">' + esc(general.libelle) + '</div>' : '') + '</td>' +
-        '<td class="compteCell">' + (tiersCompte ? '<span class="code">' + esc(tiersCompte.code) + '</span>' : '') +
+        '<td class="compteCell">' + (tiersCompte ? '<span class="code">' + esc(code8(tiersCompte.code)) + '</span>' : '') +
           (tiers ? '<div class="small">' + esc(tiers.nom) + '</div>' : '') + '</td>' +
         '<td class="libelle">' + esc(libelle) +
           (tiers && !libelle.toLowerCase().includes(String(tiers.nom || '').toLowerCase())
@@ -652,60 +652,300 @@ function renderJournal(){
       '<td class="num">' + fmt(td) + '</td><td class="num">' + fmt(tc) + '</td><td class="noprint"></td></tr></tfoot>' +
     '</table></div>';
 }
+function code8(code){
+  const c = String(code || '').trim();
+  if(!/^\d+$/.test(c)) return c;
+  return c.length >= 8 ? c : c.padEnd(8,'0');
+}
+function code4(code){
+  return String(code || '').trim().slice(0,4);
+}
+function compteGeneral4(code){
+  const c4 = code4(code);
+  const parent = rows('compta_comptes').find(c=>String(c.code) === c4);
+  if(parent) return parent;
+  const first = rows('compta_comptes')
+    .filter(c=>String(c.code).startsWith(c4))
+    .sort((a,b)=>String(a.code).localeCompare(String(b.code)))[0];
+  return {code:c4, libelle: c4 === '3421' ? 'Clients'
+    : (c4 === '4411' ? 'Fournisseurs' : (first ? first.libelle : ''))};
+}
 function renderGrandLivre(){
-  const comptes = rows('compta_comptes').slice().sort((a,b)=>String(a.code).localeCompare(String(b.code)));
-  const current = $('glCompte') ? $('glCompte').value : '';
+  const currentRaw = $('glCompte') ? $('glCompte').value : '';
   const ecs = {}; filteredEcritures().forEach(e=>ecs[String(e.id)]=e);
-  let lines = filteredLines().filter(l=>ecs[String(l.ecriture_id)]);
-  if(current) lines = lines.filter(l=>String(l.compte_id)===current);
-  lines.sort((a,b)=>{
-    const ea=ecs[String(a.ecriture_id)], eb=ecs[String(b.ecriture_id)];
-    return String(ea.date_ecriture).localeCompare(String(eb.date_ecriture)) || num(a.ordre)-num(b.ordre);
+  const lines = filteredLines().filter(l=>ecs[String(l.ecriture_id)]);
+
+  /* Regroupement par compte général sur 4 chiffres :
+     34210001 + 34210002 -> 3421, 44110001 -> 4411, 34552 -> 3455 */
+  const groups = {};
+  lines.forEach(l=>{
+    const compte = byId('compta_comptes', l.compte_id);
+    const code = compte ? String(compte.code || '') : '';
+    const c4 = code4(code) || '?';
+    if(!groups[c4]){
+      const general = compteGeneral4(code);
+      groups[c4] = {code:c4, libelle:general.libelle || '', lines:[], details:new Set()};
+    }
+    groups[c4].lines.push(l);
+    if(code) groups[c4].details.add(code8(code));
   });
-  let solde=0, td=0, tc=0;
-  const body = lines.map(l=>{
-    const e=ecs[String(l.ecriture_id)];
-    solde += num(l.debit)-num(l.credit); td+=num(l.debit); tc+=num(l.credit);
-    return '<tr><td>'+dfr(e.date_ecriture)+'</td><td>'+esc(journalLabel(e.journal_id))+'</td><td>'+esc(e.numero||'')+
-      '</td><td>'+esc(compteLabel(l.compte_id))+'</td><td>'+esc(tiersLabel(l.tiers_id))+'</td><td>'+esc(l.libelle||e.libelle||'')+
-      '</td><td class="num">'+(num(l.debit)?fmt(l.debit):'')+'</td><td class="num">'+(num(l.credit)?fmt(l.credit):'')+
-      '</td><td class="num">'+fmt(solde)+'</td></tr>';
+
+  /* Options : tous les comptes généraux du plan, sur 4 chiffres */
+  const optionsMap = {};
+  rows('compta_comptes').forEach(c=>{
+    const c4 = code4(c.code);
+    if(c4 && !optionsMap[c4]) optionsMap[c4] = compteGeneral4(c.code).libelle || '';
   });
-  $('tab-grandlivre').innerHTML = '<h2>Grand Livre</h2>' +
-    '<div class="row noprint"><div><label>Compte</label><select id="glCompte" onchange="renderGrandLivre()"><option value="">Tous les comptes</option>'+
-    comptes.map(c=>'<option value="'+esc(c.id)+'"'+(String(c.id)===current?' selected':'')+'>'+esc(c.code+' — '+c.libelle)+'</option>').join('')+
-    '</select></div></div>' +
-    table([['Date'],['Journal'],['Numéro'],['Compte'],['Tiers'],['Libellé'],['Débit',1],['Crédit',1],['Solde',1]], body,
-      '<td colspan="6">Totaux</td><td class="num">'+fmt(td)+'</td><td class="num">'+fmt(tc)+'</td><td class="num">'+fmt(td-tc)+'</td>');
+  Object.keys(groups).forEach(c4=>{ if(!optionsMap[c4]) optionsMap[c4] = groups[c4].libelle; });
+  const optionCodes = Object.keys(optionsMap).sort();
+  const current = optionCodes.includes(currentRaw) ? currentRaw : '';
+
+  const shownCodes = (current ? [current] : Object.keys(groups).sort())
+    .filter(c4=>groups[c4] || current);
+  let html = '<h2>Grand Livre</h2>' +
+    '<p class="small">Les comptes sont regroupés par <b>compte général sur 4 chiffres</b> : ' +
+    '34210001 + 34210002 → <b>3421</b>, 44110001 → <b>4411</b>.</p>' +
+    '<div class="row noprint"><div><label>Compte général (4 chiffres)</label>' +
+    '<select id="glCompte" onchange="renderGrandLivre()">' +
+    '<option value="">Tous les comptes généraux</option>' +
+    optionCodes.map(c4=>{
+      const n = groups[c4] ? groups[c4].lines.length : 0;
+      return '<option value="'+esc(c4)+'"'+(c4===current?' selected':'')+'>' +
+        esc(c4 + (optionsMap[c4] ? ' — ' + optionsMap[c4] : '') + (n ? ' ('+n+')' : '')) + '</option>';
+    }).join('') +
+    '</select></div></div>';
+
+  if(!shownCodes.length || !lines.length){
+    html += '<p class="muted">Aucune ligne dans la période choisie.</p>';
+  }
+  shownCodes.forEach(c4=>{
+    const g = groups[c4] || {code:c4, libelle:optionsMap[c4] || '', lines:[], details:new Set()};
+    const glines = g.lines.slice().sort((a,b)=>{
+      const ea=ecs[String(a.ecriture_id)], eb=ecs[String(b.ecriture_id)];
+      return String(ea.date_ecriture).localeCompare(String(eb.date_ecriture))
+        || String(ea.numero || '').localeCompare(String(eb.numero || ''))
+        || num(a.ordre)-num(b.ordre);
+    });
+    let solde=0, td=0, tc=0;
+    const body = glines.map(l=>{
+      const e=ecs[String(l.ecriture_id)];
+      const compte = byId('compta_comptes', l.compte_id);
+      solde += num(l.debit)-num(l.credit); td+=num(l.debit); tc+=num(l.credit);
+      return '<tr><td>'+dfr(e.date_ecriture)+'</td><td>'+esc(journalLabel(e.journal_id))+'</td><td>'+esc(e.numero||'')+
+        '</td><td><b>'+esc(compte ? code8(compte.code) : '')+'</b>'+
+        (compte && compte.libelle ? '<div class="small">'+esc(compte.libelle)+'</div>' : '')+
+        '</td><td>'+esc(tiersLabel(l.tiers_id))+'</td><td>'+esc(l.libelle||e.libelle||'')+
+        '</td><td class="num">'+(num(l.debit)?fmt(l.debit):'')+'</td><td class="num">'+(num(l.credit)?fmt(l.credit):'')+
+        '</td><td class="num">'+fmt(solde)+'</td></tr>';
+    });
+    const details = [...g.details].sort();
+    html += '<h3 style="margin-top:22px">'+esc(c4)+(g.libelle ? ' — '+esc(g.libelle) : '')+'</h3>' +
+      (details.length ? '<p class="small">Comptes détaillés regroupés : '+esc(details.join(', '))+'</p>' : '') +
+      table([['Date'],['Journal'],['Numéro'],['Compte détaillé'],['Tiers'],['Libellé'],['Débit',1],['Crédit',1],['Solde',1]], body,
+        '<td colspan="6">Totaux '+esc(c4)+'</td><td class="num">'+fmt(td)+'</td><td class="num">'+fmt(tc)+
+        '</td><td class="num">'+fmt(td-tc)+'</td>');
+  });
+  $('tab-grandlivre').innerHTML = html;
+}
+function compteLibelle3(code3, fallback){
+  const map = {
+    '111':'Capital social','114':'Réserves','116':'Report à nouveau',
+    '118':'Résultats nets en instance d\'affectation','119':'Résultat net de l\'exercice',
+    '131':'Subventions d\'investissement','148':'Emprunts et dettes assimilées',
+    '151':'Provisions pour risques','211':'Immobilisations en non-valeurs',
+    '221':'Immobilisations incorporelles','231':'Immobilisations corporelles',
+    '241':'Immobilisations financières','283':'Amortissements des immobilisations corporelles',
+    '311':'Marchandises','312':'Matières et fournitures consommables','315':'Produits finis',
+    '341':'Fournisseurs débiteurs, avances et acomptes','342':'Clients et comptes rattachés',
+    '343':'Personnel débiteur','345':'État débiteur','348':'Autres débiteurs',
+    '349':'Comptes de régularisation actif','350':'Titres et valeurs de placement',
+    '441':'Fournisseurs et comptes rattachés','442':'Clients créditeurs, avances et acomptes',
+    '443':'Personnel créditeur','444':'Organismes sociaux','445':'État créditeur',
+    '446':'Associés, comptes courants','448':'Autres créanciers',
+    '449':'Comptes de régularisation passif','511':'Chèques et valeurs à encaisser',
+    '514':'Banques','516':'Caisses','611':'Achats revendus de marchandises',
+    '612':'Achats consommés de matières et fournitures','613':'Autres charges externes',
+    '614':'Autres charges externes','616':'Impôts et taxes','617':'Charges de personnel',
+    '618':'Autres charges d\'exploitation','619':'Dotations d\'exploitation',
+    '631':'Charges d\'intérêts','633':'Pertes de change','638':'Autres charges financières',
+    '639':'Dotations financières','651':'Valeurs nettes des immobilisations cédées',
+    '658':'Autres charges non courantes','659':'Dotations non courantes',
+    '711':'Ventes de marchandises','712':'Ventes de biens et services produits',
+    '713':'Variation de stocks de produits','714':'Immobilisations produites',
+    '716':'Subventions d\'exploitation','718':'Autres produits d\'exploitation',
+    '719':'Reprises d\'exploitation','731':'Produits des titres de participation',
+    '732':'Gains de change','738':'Intérêts et autres produits financiers',
+    '739':'Reprises financières','751':'Produits des cessions d\'immobilisations',
+    '758':'Autres produits non courants','759':'Reprises non courantes'
+  };
+  return map[code3] || fallback || '';
+}
+function setBalanceMode(mode){
+  window.__BALANCE_MODE = mode;
+  try{ localStorage.setItem('compta_balance_mode', mode); }catch(e){}
+  renderBalance();
 }
 function renderBalance(){
+  let mode = window.__BALANCE_MODE || '';
+  if(!mode){
+    try{ mode = localStorage.getItem('compta_balance_mode') || ''; }catch(e){ mode = ''; }
+  }
+  if(!['groupe4','detail8','bilan3'].includes(mode)) mode = 'groupe4';
+  window.__BALANCE_MODE = mode;
+
+  /* groupe4 (défaut) : 34210001 + 34210002 -> 3421
+     detail8 : chaque client / fournisseur / banque / caisse séparément
+     bilan3 : 3421 -> 342, 5141 -> 514, base du bilan */
   const map = {};
   filteredLines().forEach(l=>{
-    const k = String(l.compte_id);
-    if(!map[k]) map[k]={debit:0,credit:0};
-    map[k].debit+=num(l.debit); map[k].credit+=num(l.credit);
+    const compte = byId('compta_comptes', l.compte_id);
+    const code = compte ? String(compte.code || '') : '';
+    let key, displayCode, libelle;
+    if(mode === 'detail8'){
+      key = 'id:' + String(l.compte_id);
+      displayCode = code8(code);
+      libelle = compte ? compte.libelle : 'Compte inconnu';
+    }else if(mode === 'bilan3'){
+      key = code.slice(0,3) || '?';
+      displayCode = key;
+      libelle = compteLibelle3(key, compte ? compteGeneral4(code).libelle : '');
+    }else{
+      key = code4(code) || '?';
+      displayCode = key;
+      libelle = compte ? compteGeneral4(code).libelle : 'Compte inconnu';
+    }
+    if(!map[key]) map[key] = {code:displayCode, libelle:libelle, debit:0, credit:0, details:new Set()};
+    map[key].debit += num(l.debit);
+    map[key].credit += num(l.credit);
+    if(mode === 'detail8'){ if(code) map[key].details.add(code4(code)); }
+    else if(mode === 'bilan3'){ if(code) map[key].details.add(code4(code)); }
+    else if(code){ map[key].details.add(code8(code)); }
   });
-  let td=0,tc=0,tsd=0,tsc=0;
-  const body = Object.keys(map).map(k=>{
-    const c=byId('compta_comptes',k)||{code:'?',libelle:'Compte inconnu'};
-    return {c, d:map[k].debit, cr:map[k].credit};
-  }).sort((a,b)=>String(a.c.code).localeCompare(String(b.c.code))).map(x=>{
-    const s=x.d-x.cr; td+=x.d; tc+=x.cr; if(s>0)tsd+=s; else tsc+=-s;
-    return '<tr><td>'+esc(x.c.code)+'</td><td>'+esc(x.c.libelle)+'</td><td class="num">'+fmt(x.d)+
-      '</td><td class="num">'+fmt(x.cr)+'</td><td class="num">'+(s>0?fmt(s):'')+'</td><td class="num">'+(s<0?fmt(-s):'')+'</td></tr>';
-  });
+
+  let td=0, tc=0, tsd=0, tsc=0;
+  const body = Object.values(map)
+    .sort((a,b)=>String(a.code).localeCompare(String(b.code)))
+    .map(x=>{
+      const s = x.debit - x.credit;
+      td += x.debit; tc += x.credit;
+      if(s > 0) tsd += s; else tsc += -s;
+      const details = [...x.details].sort();
+      let sub = '';
+      if(mode === 'detail8' && details.length){
+        sub = '<div class="small">Compte général ' + esc(details[0]) + '</div>';
+      }else if(details.length > 1 || (details.length === 1 && details[0] !== x.code)){
+        sub = '<div class="small">' + esc(details.join(', ')) + '</div>';
+      }
+      return '<tr><td><b>'+esc(x.code)+'</b></td><td>'+esc(x.libelle)+sub+
+        '</td><td class="num">'+fmt(x.debit)+'</td><td class="num">'+fmt(x.credit)+
+        '</td><td class="num">'+(s>0?fmt(s):'')+'</td><td class="num">'+(s<0?fmt(-s):'')+'</td></tr>';
+    });
+
+  const btn = (m,label) => '<button class="'+(mode===m?'btnG':'btn2')+
+    '" onclick="setBalanceMode(\''+m+'\')">'+label+'</button>';
+  const explain = mode === 'detail8'
+    ? 'Chaque client, fournisseur, banque ou caisse séparément, en <b>8 chiffres</b>.'
+    : (mode === 'bilan3'
+      ? 'Regroupement en <b>3 chiffres</b>, la base du bilan : 3421 → 342, 5141 → 514.'
+      : 'Chaque compte général regroupe ses comptes détaillés en <b>4 chiffres</b> : 34210001 + 34210002 → 3421.');
+
   $('tab-balance').innerHTML = '<h2>Balance</h2>' +
+    '<div class="row noprint">' +
+      btn('groupe4','Regroupée 4 chiffres') +
+      btn('detail8','Détaillée 8 chiffres') +
+      btn('bilan3','Bilan 3 chiffres') +
+    '</div>' +
+    '<p class="small">'+explain+'</p>' +
     table([['Code'],['Compte'],['Débit',1],['Crédit',1],['Solde Débiteur',1],['Solde Créditeur',1]], body,
       '<td colspan="2">Totaux</td><td class="num">'+fmt(td)+'</td><td class="num">'+fmt(tc)+
       '</td><td class="num">'+fmt(tsd)+'</td><td class="num">'+fmt(tsc)+'</td>');
+}
+function compteFinPrefix(c){
+  const compte = byId('compta_comptes', c.compte_id);
+  const code = String((compte && compte.code) || '');
+  const type = journalNorm(c.type) + ' ' + journalNorm(c.nom);
+  if(type.includes('caisse') || code.startsWith('516')) return '5161';
+  if(type.includes('banque') || code.startsWith('514')) return '5141';
+  return null;
+}
+function comptesFinManquants(){
+  const used = {'5141':new Set(), '5161':new Set()};
+  const missing = [];
+  rows('compta_comptes_financiers').filter(c=>c.actif!==false).forEach(c=>{
+    const prefix = compteFinPrefix(c);
+    if(!prefix) return;
+    const code = compteCodeOf(c.compte_id);
+    const valid = isCompteTiersCode(code, prefix) && !code.endsWith('0000')
+      && c.compte_id && !used[prefix].has(String(c.compte_id));
+    if(valid) used[prefix].add(String(c.compte_id));
+    else missing.push({fin:c, prefix:prefix});
+  });
+  return missing;
+}
+async function creerComptesFinManquants(btn){
+  const missing = comptesFinManquants();
+  if(!missing.length){
+    msg('appMsg','Chaque banque et caisse a déjà son compte détaillé 5141xxxx / 5161xxxx.','ok');
+    return;
+  }
+  const detail = missing.map(m=>m.fin.nom + ' (' + m.prefix + 'xxxx)').join(', ');
+  if(!confirm('Créer les comptes détaillés dans le Plan Comptable ?\n' + detail)) return;
+  if(btn){ btn.disabled = true; btn.textContent = 'Création...'; }
+  const reserved = new Set();
+  const done = [];
+  try{
+    for(const m of missing){
+      const libelle = m.fin.nom + (m.fin.banque && !String(m.fin.nom).includes(m.fin.banque)
+        ? ' — ' + m.fin.banque : '');
+      const compte = await createCompteTiers(m.prefix, libelle, reserved, false);
+      await apiWrite('PATCH','compta_comptes_financiers',
+        {compte_id: compte.id}, 'id=eq.' + encodeURIComponent(m.fin.id));
+      m.fin.compte_id = compte.id;
+      done.push(m.fin.nom + ' : ' + compte.code);
+    }
+    await loadAll();
+    showTab('plan', document.querySelector('nav button[data-tab="plan"]'));
+    msg('appMsg','Comptes banque/caisse créés dans le Plan : ' + done.join(' • '),'ok');
+  }catch(e){
+    await loadAll();
+    showTab('plan', document.querySelector('nav button[data-tab="plan"]'));
+    msg('appMsg',(done.length ? 'Créés : ' + done.join(' • ') + '. ' : '') + 'Erreur : ' + e.message,'err');
+  }
 }
 function renderPlan(){
   const q=searchText();
   const list=rows('compta_comptes').filter(c=>!q || (c.code+' '+c.libelle).toLowerCase().includes(q))
     .sort((a,b)=>String(a.code).localeCompare(String(b.code)));
-  $('tab-plan').innerHTML='<h2>Plan Comptable</h2><p class="muted">'+list.length+' compte(s)</p>'+
+  const manquantsFin = comptesFinManquants();
+  const fins = rows('compta_comptes_financiers').filter(c=>c.actif!==false)
+    .sort((a,b)=>String(a.nom).localeCompare(String(b.nom)));
+  $('tab-plan').innerHTML='<h2>Plan Comptable</h2><p class="muted">'+list.length+' compte(s)</p>' +
+    '<p class="small">Les comptes détaillés sont dans le Plan en <b>8 chiffres</b> : ' +
+    'client <b>3421xxxx</b>, fournisseur <b>4411xxxx</b>, banque <b>5141xxxx</b>, caisse <b>5161xxxx</b>. ' +
+    'Les comptes généraux de 4 chiffres servent au regroupement.</p>' +
+    (manquantsFin.length
+      ? '<div class="row noprint"><button class="btnG" onclick="creerComptesFinManquants(this)">' +
+        'Créer les comptes banque/caisse détaillés ('+manquantsFin.length+')</button></div>'
+      : (fins.length ? '<p><span class="badge" style="background:#dcfce7;color:#14532d">Banques et caisses détaillées OK ✓</span></p>' : '')) +
+    (fins.length
+      ? '<h3>Banques et caisses</h3>' +
+        table([['Nom'],['Type'],['Compte dans le Plan']],
+          fins.map(c=>{
+            const prefix = compteFinPrefix(c);
+            const code = compteCodeOf(c.compte_id);
+            const ok = prefix && isCompteTiersCode(code, prefix) && !code.endsWith('0000');
+            return '<tr><td><b>'+esc(c.nom)+'</b>'+(c.banque?'<div class="small">'+esc(c.banque)+'</div>':'')+
+              '</td><td>'+esc(c.type||'')+'</td><td>'+
+              (c.compte_id ? esc(compteLabel(c.compte_id)) : '')+
+              (ok ? '' : ' <span class="badge" style="background:#fef3c7;color:#92400e">à créer : '+(prefix||'5141')+'xxxx</span>')+
+              '</td></tr>';
+          }))
+      : '') +
+    '<h3>Comptes</h3>' +
     table([['Code'],['Libellé'],['Classe'],['Type'],['Compte tiers'],['Actif'],['']],
-      list.map(c=>'<tr><td><b>'+esc(c.code)+'</b></td><td>'+esc(c.libelle)+'</td><td>'+esc(c.classe??'')+
+      list.map(c=>'<tr><td><b>'+esc(c.code)+'</b>'+
+        (String(c.code).length < 8 ? '<div class="small">Journal : '+esc(code8(c.code))+'</div>' : '')+
+        '</td><td>'+esc(c.libelle)+'</td><td>'+esc(c.classe??'')+
         '</td><td>'+esc(c.type||'')+'</td><td>'+(c.est_compte_tiers?'Oui':'')+'</td><td>'+(c.actif===false?'Non':'Oui')+'</td>'+
         '<td><button class="btnR noprint" style="padding:5px 10px" onclick="deleteCompte(\''+esc(c.id)+'\')">Supprimer</button></td></tr>'));
 }
@@ -1505,7 +1745,8 @@ function renderSaisie(){
 
     '<h3 id="nouveauCompte" style="margin-top:26px">Nouveau compte (plan comptable)</h3><div id="compteMsg"></div>' +
     '<div class="grid2">' +
-    '<div><label>Code *</label><input id="cCode" style="width:100%" placeholder="Ex : 34210001"></div>' +
+    '<div><label>Code *</label><input id="cCode" style="width:100%" placeholder="Ex : 34210001">' +
+    '<div class="small">Détaillé en 8 chiffres : client 3421xxxx, fournisseur 4411xxxx, banque 5141xxxx, caisse 5161xxxx</div></div>' +
     '<div><label>Type</label><select id="cType" style="width:100%">'+
       (typesCompte.length ? typesCompte.map(t=>'<option value="'+esc(t)+'">'+esc(t)+'</option>').join('') : '<option value="">—</option>')+
       '</select></div>' +
@@ -1642,11 +1883,14 @@ function findReusableCompteTiers(prefix, nom){
     if(t.compte_client_id) assigned.add(String(t.compte_client_id));
     if(t.compte_fournisseur_id) assigned.add(String(t.compte_fournisseur_id));
   });
+  rows('compta_comptes_financiers').forEach(c=>{
+    if(c.compte_id) assigned.add(String(c.compte_id));
+  });
   return rows('compta_comptes').find(c =>
     isCompteTiersCode(c.code, prefix) && !assigned.has(String(c.id))
     && journalNorm(c.libelle) === journalNorm(nom)) || null;
 }
-async function createCompteTiers(prefix, nom, reserved){
+async function createCompteTiers(prefix, nom, reserved, estTiers){
   const reusable = findReusableCompteTiers(prefix, nom);
   if(reusable){
     if(reserved) reserved.add(String(reusable.code));
@@ -1660,7 +1904,7 @@ async function createCompteTiers(prefix, nom, reserved){
         code:code, libelle:nom,
         classe: parent && parent.classe ? parent.classe : (parseInt(prefix.charAt(0),10) || null),
         type: parent ? (parent.type || null) : null,
-        est_compte_tiers:true, actif:true
+        est_compte_tiers: estTiers !== false, actif:true
       });
       const created = Array.isArray(res) ? res[0] : res;
       if(!created || !created.id) throw new Error('Compte ' + code + ' créé sans id retourné.');
