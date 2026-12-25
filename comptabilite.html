@@ -468,7 +468,8 @@ function journalCompteTiers(l, compte){
   if(compte && tiersCompte && String(compte.id) === String(tiersCompte.id) && code.length > 4){
     general = rows('compta_comptes')
       .filter(c => String(c.id) !== String(compte.id) && code.startsWith(String(c.code)))
-      .sort((a,b)=>String(b.code).length - String(a.code).length)[0] || compte;
+      .sort((a,b)=>String(b.code).length - String(a.code).length)[0]
+      || {code: code.slice(0,4), libelle: code.startsWith('3421') ? 'Clients' : (code.startsWith('4411') ? 'Fournisseurs' : '')};
   }
   return {general: general, tiersCompte: tiersCompte, tiers: t};
 }
@@ -711,11 +712,18 @@ function renderPlan(){
 function renderTiers(){
   const q=searchText();
   const list=rows('compta_tiers').filter(t=>!q || [t.nom,t.ice,t.identifiant_fiscal,t.ville,t.type].join(' ').toLowerCase().includes(q));
-  $('tab-tiers').innerHTML='<h2>Tiers</h2><p class="muted">'+list.length+' tiers</p><button class="btn noprint" style="margin-bottom:10px" onclick="goNouveauTiers()">+ Nouveau tiers</button>'+
+  const manquants=comptesTiersManquants();
+  $('tab-tiers').innerHTML='<h2>Tiers</h2><p class="muted">'+list.length+' tiers</p>' +
+    '<p class="small">Chaque client a son compte <b>3421xxxx</b> et chaque fournisseur son compte <b>4411xxxx</b>.</p>' +
+    '<div class="row noprint"><button class="btn" onclick="goNouveauTiers()">+ Nouveau tiers</button>' +
+    (manquants.length
+      ? '<button class="btnG" onclick="creerComptesTiersManquants(this)">Créer les comptes manquants ('+manquants.length+')</button>'
+      : '<span class="badge" style="background:#dcfce7;color:#14532d">Comptes tiers OK ✓</span>') +
+    '</div>' +
     table([['Type'],['Nom'],['ICE'],['Ville'],['Compte client'],['Compte fournisseur'],['']],
       list.map(t=>'<tr><td><span class="badge">'+esc(t.type||'')+'</span></td><td><b>'+esc(t.nom)+'</b>'+
         (t.telephone?'<div class="small">'+esc(t.telephone)+'</div>':'')+'</td><td>'+esc(t.ice||'')+
-        '</td><td>'+esc(t.ville||'')+'</td><td>'+esc(compteLabel(t.compte_client_id))+'</td><td>'+esc(compteLabel(t.compte_fournisseur_id))+'</td>'+
+        '</td><td>'+esc(t.ville||'')+'</td><td>'+tiersCompteCell(t,'client')+'</td><td>'+tiersCompteCell(t,'fournisseur')+'</td>'+
         '<td><button class="btnR noprint" style="padding:5px 10px" onclick="deleteTiers(\''+esc(t.id)+'\')">Supprimer</button></td></tr>'));
 }
 async function deleteTiers(id){
@@ -1463,10 +1471,6 @@ function renderSaisie(){
   const exObj = ex.find(e=>String(e.id)===exSel) || ex[0];
   const dateDef = exObj && exObj.date_debut ? String(exObj.date_debut).slice(0,10) : new Date().toISOString().slice(0,10);
   const typesCompte = distinct('compta_comptes','type');
-  const comptesTiers = rows('compta_comptes').slice().sort((a,b)=>String(a.code).localeCompare(String(b.code)));
-  const optCompteTiers = (prefix, defaut) => '<option value="">— Aucun —</option>' + comptesTiers
-    .filter(c=>String(c.code).startsWith(prefix))
-    .map(c=>'<option value="'+esc(c.id)+'"'+(String(c.code)===defaut?' selected':'')+'>'+esc(c.code+' — '+c.libelle)+'</option>').join('');
   $('tab-saisie').innerHTML =
     '<h2>Saisie d\'écriture</h2><div id="saisieMsg"></div>' +
     '<div class="grid2">' +
@@ -1485,10 +1489,9 @@ function renderSaisie(){
 
     '<h3 id="nouveauTiers" style="margin-top:26px">Nouveau tiers (client / fournisseur)</h3><div id="tiersMsg"></div>' +
     '<div class="grid2">' +
-    '<div><label>Type</label><select id="tType" style="width:100%"><option value="client">Client</option><option value="fournisseur">Fournisseur</option><option value="client_fournisseur">Client et fournisseur</option><option value="autre">Autre</option></select></div>' +
-    '<div><label>Nom *</label><input id="tNom" style="width:100%"></div>' +
-    '<div class="full"><label>Compte client</label><select id="tCompteClient" style="width:100%">'+optCompteTiers('342','3421')+'</select></div>' +
-    '<div class="full"><label>Compte fournisseur</label><select id="tCompteFournisseur" style="width:100%">'+optCompteTiers('441','4411')+'</select></div>' +
+    '<div><label>Type</label><select id="tType" style="width:100%" onchange="updateTiersComptePreview()"><option value="client">Client</option><option value="fournisseur">Fournisseur</option><option value="client_fournisseur">Client et fournisseur</option><option value="autre">Autre</option></select></div>' +
+    '<div><label>Nom *</label><input id="tNom" style="width:100%" oninput="updateTiersComptePreview()"></div>' +
+    '<div class="full"><label>Compte tiers automatique</label><div id="tCompteAuto" style="background:#eef4fa;border:1px solid #dbeafe;border-radius:8px;padding:9px 10px;font-size:13px"></div></div>' +
     '<div><label>ICE</label><input id="tIce" style="width:100%"></div>' +
     '<div><label>Identifiant fiscal</label><input id="tIf" style="width:100%"></div>' +
     '<div><label>RC</label><input id="tRc" style="width:100%"></div>' +
@@ -1498,7 +1501,7 @@ function renderSaisie(){
     '<div class="full"><label>Adresse</label><input id="tAdresse" style="width:100%"></div>' +
     '<div><label>Email</label><input id="tEmail" type="email" style="width:100%"></div>' +
     '<div><label>Délai paiement (jours)</label><input id="tDelai" type="number" min="0" value="30" style="width:100%"></div>' +
-    '</div><button class="btn" onclick="saveTiers()" style="width:100%;padding:12px;margin-top:8px">Ajouter le tiers</button>' +
+    '</div><button class="btn" id="btnSaveTiers" onclick="saveTiers()" style="width:100%;padding:12px;margin-top:8px">Ajouter le tiers</button>' +
 
     '<h3 id="nouveauCompte" style="margin-top:26px">Nouveau compte (plan comptable)</h3><div id="compteMsg"></div>' +
     '<div class="grid2">' +
@@ -1510,6 +1513,7 @@ function renderSaisie(){
     '<div class="full"><label><input type="checkbox" id="cTiers" style="min-width:0;width:auto"> Compte de tiers</label></div>' +
     '</div><button class="btn" onclick="saveCompte()" style="width:100%;padding:12px;margin-top:8px">Ajouter le compte</button>';
   addLigneSaisie(); addLigneSaisie();
+  updateTiersComptePreview();
 }
 async function saveEcriture(){
   const btn=$('btnSaveEcriture');
@@ -1578,12 +1582,162 @@ async function deleteEcriture(id){
     msg('appMsg','Écriture supprimée.','ok');
   }catch(e){ msg('appMsg',e.message,'err'); }
 }
-async function saveTiers(){
-  if(!$('tNom').value.trim()){ msg('tiersMsg','Entrez le nom du tiers.','err'); return; }
+/* ===== Comptes tiers individuels : client 3421xxxx, fournisseur 4411xxxx ===== */
+function compteCodeOf(id){
+  const c = id ? byId('compta_comptes', id) : null;
+  return c ? String(c.code || '') : '';
+}
+function isCompteTiersCode(code, prefix){
+  return new RegExp('^' + prefix + '\\d{4}$').test(String(code || ''));
+}
+function tiersNeedsCompte(t, role){
+  const type = String(t.type || '');
+  return role === 'client'
+    ? (type === 'client' || type === 'client_fournisseur')
+    : (type === 'fournisseur' || type === 'client_fournisseur');
+}
+function tiersCompteCell(t, role){
+  const id = role === 'client' ? t.compte_client_id : t.compte_fournisseur_id;
+  const prefix = role === 'client' ? '3421' : '4411';
+  const label = compteLabel(id);
+  if(tiersNeedsCompte(t, role) && !isCompteTiersCode(compteCodeOf(id), prefix)){
+    return (label ? esc(label) + ' ' : '') +
+      '<span class="badge" style="background:#fef3c7;color:#92400e">à créer : ' + prefix + 'xxxx</span>';
+  }
+  return esc(label);
+}
+function comptesTiersManquants(){
+  const used = {client:new Set(), fournisseur:new Set()};
+  const missing = [];
+  const list = rows('compta_tiers').filter(t=>t.actif!==false).slice()
+    .sort((a,b)=>String(a.created_at || '').localeCompare(String(b.created_at || ''))
+      || String(a.nom || '').localeCompare(String(b.nom || '')));
+  list.forEach(t=>{
+    [['client','3421','compte_client_id'],['fournisseur','4411','compte_fournisseur_id']].forEach(([role,prefix,field])=>{
+      if(!tiersNeedsCompte(t, role)) return;
+      const id = t[field];
+      if(id && isCompteTiersCode(compteCodeOf(id), prefix) && !used[role].has(String(id))){
+        used[role].add(String(id));
+      }else{
+        missing.push({tiers:t, role:role, prefix:prefix, field:field});
+      }
+    });
+  });
+  return missing;
+}
+function nextCompteTiersCode(prefix, reserved){
+  let max = 0;
+  const scan = code => {
+    const m = new RegExp('^' + prefix + '(\\d{4})$').exec(String(code || ''));
+    if(m) max = Math.max(max, parseInt(m[1],10));
+  };
+  rows('compta_comptes').forEach(c=>scan(c.code));
+  if(reserved) reserved.forEach(scan);
+  if(max >= 9999) throw new Error('Plus de numéro libre en ' + prefix + 'xxxx.');
+  return prefix + String(max + 1).padStart(4,'0');
+}
+function findReusableCompteTiers(prefix, nom){
+  const assigned = new Set();
+  rows('compta_tiers').forEach(t=>{
+    if(t.compte_client_id) assigned.add(String(t.compte_client_id));
+    if(t.compte_fournisseur_id) assigned.add(String(t.compte_fournisseur_id));
+  });
+  return rows('compta_comptes').find(c =>
+    isCompteTiersCode(c.code, prefix) && !assigned.has(String(c.id))
+    && journalNorm(c.libelle) === journalNorm(nom)) || null;
+}
+async function createCompteTiers(prefix, nom, reserved){
+  const reusable = findReusableCompteTiers(prefix, nom);
+  if(reusable){
+    if(reserved) reserved.add(String(reusable.code));
+    return reusable;
+  }
+  const parent = rows('compta_comptes').find(c=>String(c.code) === prefix) || null;
+  for(let attempt=0; attempt<20; attempt++){
+    const code = nextCompteTiersCode(prefix, reserved);
+    try{
+      const res = await apiWrite('POST','compta_comptes',{
+        code:code, libelle:nom,
+        classe: parent && parent.classe ? parent.classe : (parseInt(prefix.charAt(0),10) || null),
+        type: parent ? (parent.type || null) : null,
+        est_compte_tiers:true, actif:true
+      });
+      const created = Array.isArray(res) ? res[0] : res;
+      if(!created || !created.id) throw new Error('Compte ' + code + ' créé sans id retourné.');
+      if(!rows('compta_comptes').some(c=>String(c.id) === String(created.id))){
+        DATA['compta_comptes'] = rows('compta_comptes').concat([created]);
+      }
+      if(reserved) reserved.add(code);
+      return created;
+    }catch(e){
+      if(/duplicate|unique|already exists|23505/i.test(e.message || '')){
+        if(reserved) reserved.add(code);
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw new Error('Impossible de trouver un code libre en ' + prefix + 'xxxx.');
+}
+async function creerComptesTiersManquants(btn){
+  const missing = comptesTiersManquants();
+  if(!missing.length){ msg('appMsg','Tous les tiers ont déjà leur compte 3421xxxx / 4411xxxx.','ok'); return; }
+  const detail = missing.map(m=>m.tiers.nom + ' (' + m.prefix + 'xxxx)').join(', ');
+  if(!confirm('Créer ' + missing.length + ' compte(s) tiers ?\n' + detail)) return;
+  if(btn){ btn.disabled = true; btn.textContent = 'Création...'; }
+  const reserved = new Set();
+  const done = [];
   try{
+    for(const m of missing){
+      const compte = await createCompteTiers(m.prefix, m.tiers.nom, reserved);
+      await apiWrite('PATCH','compta_tiers',
+        {[m.field]: compte.id}, 'id=eq.' + encodeURIComponent(m.tiers.id));
+      m.tiers[m.field] = compte.id;
+      done.push(m.tiers.nom + ' : ' + compte.code);
+    }
+    await loadAll();
+    showTab('tiers', document.querySelector('nav button[data-tab="tiers"]'));
+    msg('appMsg','Comptes tiers créés : ' + done.join(' • '),'ok');
+  }catch(e){
+    await loadAll();
+    showTab('tiers', document.querySelector('nav button[data-tab="tiers"]'));
+    msg('appMsg',(done.length ? 'Créés : ' + done.join(' • ') + '. ' : '') + 'Erreur : ' + e.message,'err');
+  }
+}
+function updateTiersComptePreview(){
+  const box = $('tCompteAuto');
+  if(!box || !$('tType')) return;
+  const type = $('tType').value;
+  const nom = $('tNom') && $('tNom').value.trim() ? ' — ' + $('tNom').value.trim() : '';
+  const parts = [];
+  try{
+    if(type === 'client' || type === 'client_fournisseur'){
+      parts.push('Compte client : <b>' + nextCompteTiersCode('3421') + '</b>' + esc(nom));
+    }
+    if(type === 'fournisseur' || type === 'client_fournisseur'){
+      parts.push('Compte fournisseur : <b>' + nextCompteTiersCode('4411') + '</b>' + esc(nom));
+    }
+  }catch(e){ parts.push(esc(e.message)); }
+  box.innerHTML = parts.length ? parts.join('<br>') : 'Aucun compte automatique pour le type Autre.';
+}
+async function saveTiers(){
+  const nom = $('tNom').value.trim();
+  const type = $('tType').value;
+  if(!nom){ msg('tiersMsg','Entrez le nom du tiers.','err'); return; }
+  const btn = $('btnSaveTiers');
+  if(btn){ btn.disabled = true; btn.textContent = 'Création du compte tiers...'; }
+  try{
+    const reserved = new Set();
+    let compteClient = null, compteFournisseur = null;
+    if(type === 'client' || type === 'client_fournisseur'){
+      compteClient = await createCompteTiers('3421', nom, reserved);
+    }
+    if(type === 'fournisseur' || type === 'client_fournisseur'){
+      compteFournisseur = await createCompteTiers('4411', nom, reserved);
+    }
     await apiWrite('POST','compta_tiers',{
-      type:$('tType').value,
-      nom:$('tNom').value.trim(),
+      type:type,
+      nom:nom,
       ice:$('tIce').value.trim() || null,
       identifiant_fiscal:$('tIf').value.trim() || null,
       rc:$('tRc').value.trim() || null,
@@ -1593,14 +1747,19 @@ async function saveTiers(){
       telephone:$('tTel').value.trim() || null,
       email:$('tEmail').value.trim() || null,
       delai_paiement_jours:$('tDelai').value ? parseInt($('tDelai').value,10) : 30,
-      compte_client_id:$('tCompteClient').value || null,
-      compte_fournisseur_id:$('tCompteFournisseur').value || null,
+      compte_client_id: compteClient ? compteClient.id : null,
+      compte_fournisseur_id: compteFournisseur ? compteFournisseur.id : null,
       actif:true
     });
     await loadAll();
     showTab('tiers', document.querySelector('nav button[data-tab="tiers"]'));
-    msg('appMsg','Tiers ajouté.','ok');
-  }catch(e){ msg('tiersMsg',e.message,'err'); }
+    const codes = [compteClient && ('Compte client ' + compteClient.code),
+      compteFournisseur && ('Compte fournisseur ' + compteFournisseur.code)].filter(Boolean).join(' • ');
+    msg('appMsg','Tiers ajouté : ' + nom + (codes ? ' • ' + codes : ''),'ok');
+  }catch(e){
+    msg('tiersMsg',e.message,'err');
+    if(btn){ btn.disabled = false; btn.textContent = 'Ajouter le tiers'; }
+  }
 }
 async function saveCompte(){
   const code=$('cCode').value.trim(), libelle=$('cLibelle').value.trim();
