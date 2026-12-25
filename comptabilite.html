@@ -67,6 +67,14 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
 .journalDel{padding:4px 8px;background:#fee2e2;color:#b91c1c}
 @media(min-width:760px){.journalSummary{grid-template-columns:repeat(4,1fr)}}
 @media print{.journalTable{min-width:0;font-size:10px}.journalTable td.libelle{min-width:180px}}
+.bilanTable{min-width:920px}
+.bilanTable td.lib{white-space:normal;min-width:210px}
+.bilanTable tr.bilanSection td{background:#0f3b5e;color:#fff;font-weight:700}
+.bilanTable tr.bilanRubrique td{background:#eef2f7;font-weight:700;color:#0f3b5e}
+.bilanTable tr.bilanSubtotal td{background:#f8fafc;font-weight:700}
+.bilanTable tr.bilanTotal td{background:#dcfce7;font-weight:800;font-size:14px}
+.bilanSep{border-left:3px solid #0f3b5e}
+@media print{.bilanTable{min-width:0;font-size:10px}.bilanTable td.lib{min-width:140px}}
 @media print{header,nav,#syncBar,.noprint{display:none!important}main{padding:0}.card{box-shadow:none;border:1px solid #ddd}.tableWrap{overflow:visible}}
 </style>
 </head>
@@ -785,6 +793,217 @@ function setBalanceMode(mode){
   try{ localStorage.setItem('compta_balance_mode', mode); }catch(e){}
   renderBalance();
 }
+/* ---------- Bilan Actif / Passif ----------
+   Situation cumulée de l'exercice jusqu'à la date fin.
+   La recherche et la date début sont ignorées : un bilan est une
+   situation à une date, pas un mouvement de période.
+   Regroupement par compte général 4 chiffres, classé selon le PCM :
+   classes 1 à 5 dans Actif/Passif, classes 6/7 -> Résultat net. */
+function bilanRubrique(code, solde){
+  const c2 = code.slice(0,2), c3 = code.slice(0,3), cl = code.charAt(0);
+  const A = (section, order, rubrique, amount) =>
+    ({side:'actif', section:section, order:order, rubrique:rubrique, amount:amount});
+  const P = (section, order, rubrique, amount) =>
+    ({side:'passif', section:section, order:order, rubrique:rubrique, amount:amount});
+  const AI='Actif immobilisé', AC='Actif circulant', TA='Trésorerie Actif';
+  const FP='Financement permanent', PC='Passif circulant', TP='Trésorerie Passif';
+
+  if(cl === '1'){
+    if(c2 === '11') return P(FP, 11, 'Capitaux propres', -solde);
+    if(c2 === '13') return P(FP, 13, 'Capitaux propres assimilés', -solde);
+    if(c2 === '14') return P(FP, 14, 'Dettes de financement', -solde);
+    if(c2 === '15') return P(FP, 15, 'Provisions durables pour risques et charges', -solde);
+    if(c2 === '17') return P(FP, 17, 'Écarts de conversion - Passif', -solde);
+    if(c2 === '16') return solde >= 0
+      ? A(AI, 16, 'Comptes de liaison', solde)
+      : P(FP, 16, 'Comptes de liaison', -solde);
+    return P(FP, 19, 'Autres financements permanents', -solde);
+  }
+  if(cl === '2'){
+    if(c2 === '21') return A(AI, 21, 'Immobilisations en non-valeurs', solde);
+    if(c2 === '22') return A(AI, 22, 'Immobilisations incorporelles', solde);
+    if(c2 === '23') return A(AI, 23, 'Immobilisations corporelles', solde);
+    if(c2 === '24' || c2 === '25') return A(AI, 24, 'Immobilisations financières', solde);
+    if(c2 === '27') return A(AI, 27, 'Écarts de conversion - Actif', solde);
+    if(c2 === '28') return A(AI, 28, 'Amortissements des immobilisations', solde);
+    if(c2 === '29') return A(AI, 29, 'Provisions pour dépréciation des immobilisations', solde);
+    return A(AI, 26, 'Autres immobilisations', solde);
+  }
+  if(cl === '3'){
+    if(c2 === '39') return A(AC, 39, 'Provisions pour dépréciation de l\'actif circulant', solde);
+    if(c2 === '31' || c2 === '32') return A(AC, 31, 'Stocks', solde);
+    if(c2 === '35') return A(AC, 35, 'Titres et valeurs de placement', solde);
+    if(c2 === '37') return A(AC, 37, 'Écarts de conversion - Actif circulant', solde);
+    /* Créances : débiteur -> Actif, créditeur -> Passif circulant */
+    return solde >= 0
+      ? A(AC, 34, 'Créances de l\'actif circulant', solde)
+      : P(PC, 34, 'Créances créditrices (avances reçues)', -solde);
+  }
+  if(cl === '4'){
+    if(c2 === '45') return P(PC, 45, 'Autres provisions pour risques et charges', -solde);
+    if(c2 === '47') return P(PC, 47, 'Écarts de conversion - Passif circulant', -solde);
+    /* Dettes : créditeur -> Passif, débiteur -> Actif circulant */
+    return solde <= 0
+      ? P(PC, 44, 'Dettes du passif circulant', -solde)
+      : A(AC, 44, 'Dettes débitrices (avances versées)', solde);
+  }
+  if(cl === '5'){
+    if(c2 === '59') return A(TA, 59, 'Provisions pour dépréciation de la trésorerie', solde);
+    if(c2 === '55') return solde <= 0
+      ? P(TP, 55, 'Trésorerie - Passif', -solde)
+      : A(TA, 55, 'Trésorerie - Actif', solde);
+    /* Banques / caisses : débiteur -> Actif, créditeur (découvert) -> Passif */
+    return solde >= 0
+      ? A(TA, 51, 'Trésorerie - Actif', solde)
+      : P(TP, 51, 'Banques (soldes créditeurs)', -solde);
+  }
+  return null;
+}
+function bilanData(){
+  const ex = $('fExercice').value;
+  const dateFin = $('fFin').value;
+  const ids = new Set(rows('compta_ecritures').filter(e=>{
+    if(ex && String(e.exercice_id) !== ex) return false;
+    if(dateFin && String(e.date_ecriture || '').slice(0,10) > dateFin) return false;
+    return true;
+  }).map(e=>String(e.id)));
+
+  const map = {};
+  rows('compta_ecriture_lignes')
+    .filter(l=>ids.has(String(l.ecriture_id)))
+    .forEach(l=>{
+      const compte = byId('compta_comptes', l.compte_id);
+      const code = compte ? String(compte.code || '') : '';
+      const key = code4(code) || '?';
+      if(!map[key]) map[key] = {code:key, debit:0, credit:0, details:new Set()};
+      map[key].debit += num(l.debit);
+      map[key].credit += num(l.credit);
+      if(code) map[key].details.add(code8(code));
+    });
+
+  const sections = {
+    actif: ['Actif immobilisé','Actif circulant','Trésorerie Actif'],
+    passif: ['Financement permanent','Passif circulant','Trésorerie Passif']
+  };
+  const sides = {actif:{}, passif:{}};
+  sections.actif.forEach(s=>sides.actif[s]={});
+  sections.passif.forEach(s=>sides.passif[s]={});
+  const soldes = [], nonClasses = [];
+  let charges = 0, produits = 0, hasResultat = false;
+
+  Object.values(map).sort((a,b)=>a.code.localeCompare(b.code)).forEach(x=>{
+    const solde = Math.round((x.debit - x.credit) * 100) / 100;
+    const cl = x.code.charAt(0);
+    if(cl === '6'){ charges += solde; hasResultat = true; return; }
+    if(cl === '7'){ produits += -solde; hasResultat = true; return; }
+    if(Math.abs(solde) < 0.005){
+      if(['1','2','3','4','5'].includes(cl)) soldes.push(x);
+      return;
+    }
+    const r = bilanRubrique(x.code, solde);
+    if(!r){ nonClasses.push({code:x.code, solde:solde}); return; }
+    const libelle = compteGeneral4(x.code).libelle
+      || compteLibelle3(x.code.slice(0,3), '');
+    const rub = sides[r.side][r.section];
+    if(!rub[r.rubrique]) rub[r.rubrique] = {order:r.order, label:r.rubrique, lines:[], total:0};
+    rub[r.rubrique].lines.push({
+      code:x.code, libelle:libelle, amount:r.amount,
+      details:[...x.details].sort()
+    });
+    rub[r.rubrique].total += r.amount;
+  });
+
+  const resultat = Math.round((produits - charges) * 100) / 100;
+  if(hasResultat){
+    const rub = sides.passif['Financement permanent'];
+    if(!rub['Capitaux propres'])
+      rub['Capitaux propres'] = {order:11, label:'Capitaux propres', lines:[], total:0};
+    const has119 = rub['Capitaux propres'].lines.some(l=>l.code === '1191' || l.code.startsWith('119'));
+    rub['Capitaux propres'].lines.push({
+      code: has119 ? '—' : '119',
+      libelle: 'Résultat net de l\'exercice',
+      amount: resultat,
+      details: ['Produits ' + fmt(produits) + ' - Charges ' + fmt(charges)]
+    });
+    rub['Capitaux propres'].total += resultat;
+  }
+  return {sides:sides, sections:sections, soldes:soldes,
+          nonClasses:nonClasses, resultat:resultat};
+}
+function bilanSideRows(side, data){
+  const rowsOut = [];
+  let total = 0;
+  data.sections[side].forEach(section=>{
+    rowsOut.push({cls:'bilanSection', code:'', label:section.toUpperCase(), amount:null});
+    const rubs = Object.values(data.sides[side][section])
+      .sort((a,b)=>a.order - b.order);
+    let sectionTotal = 0;
+    if(!rubs.length)
+      rowsOut.push({cls:'', code:'', label:'—', amount:0});
+    rubs.forEach(rub=>{
+      rowsOut.push({cls:'bilanRubrique', code:'', label:rub.label, amount:rub.total});
+      rub.lines.slice()
+        .sort((a,b)=>String(a.code).localeCompare(String(b.code)))
+        .forEach(l=>{
+          const det = (l.details || []).filter(d=>d !== l.code);
+          rowsOut.push({cls:'', code:l.code, label:l.libelle, amount:l.amount,
+            small: det.length ? det.join(', ') : ''});
+        });
+      sectionTotal += rub.total;
+    });
+    rowsOut.push({cls:'bilanSubtotal', code:'',
+      label:'Total ' + section, amount:sectionTotal});
+    total += sectionTotal;
+  });
+  return {rows:rowsOut, total:total};
+}
+function bilanCells(r, sep){
+  if(!r) r = {cls:'', code:'', label:'', amount:null};
+  return '<td class="'+(sep?'bilanSep':'')+'"><b>'+esc(r.code || '')+'</b></td>' +
+    '<td class="lib">'+esc(r.label || '') +
+    (r.small ? '<div class="small">'+esc(r.small)+'</div>' : '') + '</td>' +
+    '<td class="num">'+(r.amount === null || r.amount === undefined ? '' : fmt(r.amount))+'</td>';
+}
+function renderBilanHtml(){
+  const data = bilanData();
+  const actif = bilanSideRows('actif', data);
+  const passif = bilanSideRows('passif', data);
+  const n = Math.max(actif.rows.length, passif.rows.length);
+  let body = '';
+  for(let i=0;i<n;i++){
+    const a = actif.rows[i], p = passif.rows[i];
+    body += '<tr class="'+esc((a && a.cls) || (p && p.cls) || '')+'">' +
+      bilanCells(a, false) + bilanCells(p, true) + '</tr>';
+  }
+  body += '<tr class="bilanTotal">' +
+    bilanCells({code:'', label:'TOTAL ACTIF', amount:actif.total}, false) +
+    bilanCells({code:'', label:'TOTAL PASSIF', amount:passif.total}, true) + '</tr>';
+
+  const diff = Math.round((actif.total - passif.total) * 100) / 100;
+  const exObj = $('fExercice').value ? byId('compta_exercices', $('fExercice').value) : null;
+  const situation = (exObj ? 'Exercice ' + exObj.annee : 'Tous exercices') +
+    ($('fFin').value ? ' • situation au ' + dfr($('fFin').value) : ' • toutes les écritures');
+  let html = '<p class="small"><b>' + esc(situation) + '</b>. ' +
+    'Comptes regroupés en 4 chiffres et classés <b>Actif / Passif</b> selon les comptes. ' +
+    'Les charges et produits (classes 6 et 7) sont dans le <b>Résultat net</b> du Passif.</p>';
+  if(searchText() || $('fDebut').value)
+    html += '<div class="warn">Pour le Bilan, la <b>Recherche</b> et la <b>Date début</b> sont ignorées : ' +
+      'c\'est la situation cumulée jusqu\'à la Date fin.</div>';
+  html += '<div class="tableWrap"><table class="bilanTable"><thead><tr>' +
+    '<th>Code</th><th>ACTIF</th><th class="num">Montant</th>' +
+    '<th class="bilanSep">Code</th><th>PASSIF</th><th class="num">Montant</th>' +
+    '</tr></thead><tbody>' + body + '</tbody></table></div>';
+  html += Math.abs(diff) < 0.005
+    ? '<p><span class="badge" style="background:#dcfce7;color:#14532d">Bilan équilibré ✓ Actif = Passif = ' + fmt(actif.total) + '</span></p>'
+    : '<div class="err">Bilan non équilibré : écart Actif - Passif = ' + fmt(diff) + '</div>';
+  if(data.soldes.length)
+    html += '<p class="small">Comptes soldés masqués (solde 0) : ' +
+      esc(data.soldes.map(x=>x.code + ' ' + (compteGeneral4(x.code).libelle || '')).join(' • ')) + '</p>';
+  if(data.nonClasses.length)
+    html += '<div class="warn">Comptes non classés dans le Bilan : ' +
+      esc(data.nonClasses.map(x=>x.code + ' (' + fmt(x.solde) + ')').join(' • ')) + '</div>';
+  return html;
+}
 function renderBalance(){
   let mode = window.__BALANCE_MODE || '';
   if(!mode){
@@ -792,6 +1011,18 @@ function renderBalance(){
   }
   if(!['groupe4','detail8','bilan3'].includes(mode)) mode = 'groupe4';
   window.__BALANCE_MODE = mode;
+
+  if(mode === 'bilan3'){
+    const btnB = (m,label) => '<button class="'+(mode===m?'btnG':'btn2')+
+      '" onclick="setBalanceMode(\''+m+'\')">'+label+'</button>';
+    $('tab-balance').innerHTML = '<h2>Bilan</h2>' +
+      '<div class="row noprint">' +
+        btnB('groupe4','Regroupée 4 chiffres') +
+        btnB('detail8','Détaillée 8 chiffres') +
+        btnB('bilan3','Bilan Actif / Passif') +
+      '</div>' + renderBilanHtml();
+    return;
+  }
 
   /* groupe4 (défaut) : 34210001 + 34210002 -> 3421
      detail8 : chaque client / fournisseur / banque / caisse séparément
@@ -853,7 +1084,7 @@ function renderBalance(){
     '<div class="row noprint">' +
       btn('groupe4','Regroupée 4 chiffres') +
       btn('detail8','Détaillée 8 chiffres') +
-      btn('bilan3','Bilan 3 chiffres') +
+      btn('bilan3','Bilan Actif / Passif') +
     '</div>' +
     '<p class="small">'+explain+'</p>' +
     table([['Code'],['Compte'],['Débit',1],['Crédit',1],['Solde Débiteur',1],['Solde Créditeur',1]], body,
