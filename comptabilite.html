@@ -49,6 +49,24 @@ tr.ecriture td{background:#f8fafc;font-weight:700}
 .hidden{display:none!important}
 details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;font-size:13px}
 @media(min-width:760px){.top{grid-template-columns:repeat(3,1fr)}nav{grid-template-columns:repeat(4,1fr)}}
+
+.journalTools{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:10px 0}
+.journalTools>div{flex:1;min-width:150px}
+.journalTools select{width:100%}
+.journalTitle{background:linear-gradient(135deg,#0f3b5e,#145a8a);color:#fff;border-radius:10px;padding:10px 12px;font-weight:700;margin-top:10px}
+.journalSummary{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+.journalSummary>div{background:#f8fafc;border:1px solid #e5e7eb;border-radius:10px;padding:9px 11px;min-width:0}
+.journalSummary span{display:block;font-size:11px;color:#666;text-transform:uppercase;letter-spacing:.4px;font-weight:700}
+.journalSummary b{display:block;font-size:16px;margin-top:2px;word-break:break-word}
+.journalTable{min-width:1220px}
+.journalTable th{position:sticky;top:0;z-index:1}
+.journalTable td.libelle{white-space:normal;min-width:270px;line-height:1.35}
+.journalTable td.compteCell{white-space:normal;min-width:130px}
+.journalTable tr.jAlt td{background:#eef4fa}
+.journalTable .code{font-weight:700;font-variant-numeric:tabular-nums}
+.journalDel{padding:4px 8px;background:#fee2e2;color:#b91c1c}
+@media(min-width:760px){.journalSummary{grid-template-columns:repeat(4,1fr)}}
+@media print{.journalTable{min-width:0;font-size:10px}.journalTable td.libelle{min-width:180px}}
 @media print{header,nav,#syncBar,.noprint{display:none!important}main{padding:0}.card{box-shadow:none;border:1px solid #ddd}.tableWrap{overflow:visible}}
 </style>
 </head>
@@ -348,31 +366,290 @@ function renderDashboard(){
     '<b>Types tiers :</b> '+esc(distinct('compta_tiers','type').join(', ') || 'aucun')+'<br>' +
     '<b>Modes paiement :</b> '+esc(distinct('compta_paiements','mode_paiement').join(', ') || 'aucun')+'</p>';
 }
+/* ===== Journal façon Sage : une période + un journal ===== */
+let JOURNAL_PERIODE = localStorage.getItem('compta_journal_periode') || '';
+let JOURNAL_ID = localStorage.getItem('compta_journal_id') || '';
+function journalNorm(v){
+  return String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();
+}
+function journalKind(j){
+  if(!j) return '';
+  const code = journalNorm(j.code), lib = journalNorm(j.libelle);
+  if(code==='ach' || lib.includes('achat')) return 'achats';
+  if(code==='bq' || lib.includes('banque')) return 'banques';
+  if(code==='cs' || lib.includes('caisse')) return 'caisse';
+  if(code==='nv' || lib.includes('nouveau')) return 'nouveaux';
+  if(code==='opd' || code==='od' || lib.includes('operation')) return 'divers';
+  if(code.includes('paie') || lib.includes('paie') || lib.includes('salaire')) return 'paie';
+  if(code==='vnt' || code==='vt' || lib.includes('vente')) return 'ventes';
+  return code;
+}
+function journalOrder(j){
+  const order = {achats:1, banques:2, caisse:3, nouveaux:4, divers:5, paie:6, ventes:7};
+  return order[journalKind(j)] || 99;
+}
+function journalDisplay(j){
+  if(!j) return '';
+  const names = {achats:'Achats', banques:'Banques', caisse:'Caisse', nouveaux:'Les à nouveaux',
+    divers:'Opérations Diverses', paie:'Paie & Traitement de salaire', ventes:'Ventes'};
+  const lib = j.libelle || names[journalKind(j)] || '';
+  return (j.code || '') + (lib ? ' — ' + lib : '');
+}
+function sortedJournaux(){
+  return rows('compta_journaux').slice().sort((a,b)=>
+    journalOrder(a)-journalOrder(b) || String(a.code).localeCompare(String(b.code)));
+}
+function periodeLabel(p){
+  const mois = ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
+  const m = /^(\d{4})-(\d{2})$/.exec(String(p || ''));
+  return m ? mois[parseInt(m[2],10)-1] + ' ' + m[1].slice(2) : String(p || '');
+}
+function dateShort(v){
+  const d = String(v || '').slice(0,10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d);
+  return m ? m[3] + '/' + m[2] + '/' + m[1].slice(2) : (v ? dfr(v) : '');
+}
+function ecritureMatchesSearch(e, q){
+  if(!q) return true;
+  const doc = e.document_id ? byId('compta_documents', e.document_id) : null;
+  const pay = e.paiement_id ? byId('compta_paiements', e.paiement_id) : null;
+  const hay = [e.numero, e.numero_sequence, e.reference_piece, e.libelle, e.statut,
+    journalLabel(e.journal_id), doc && doc.numero, doc && doc.tiers_nom_snapshot,
+    pay && pay.numero, pay && pay.reference].join(' ').toLowerCase();
+  const hay2 = linesOf(e.id).map(l =>
+    compteLabel(l.compte_id) + ' ' + tiersLabel(l.tiers_id) + ' ' + (l.libelle || '') + ' ' + (l.reference_piece || '')
+  ).join(' ').toLowerCase();
+  return (hay + ' ' + hay2).includes(q);
+}
+function setJournalPeriode(v){
+  JOURNAL_PERIODE = v;
+  localStorage.setItem('compta_journal_periode', v);
+  renderJournal();
+}
+function setJournalId(v){
+  JOURNAL_ID = v;
+  localStorage.setItem('compta_journal_id', v);
+  renderJournal();
+}
+function moveJournalMonth(delta){
+  const m = /^(\d{4})-(\d{2})$/.exec(JOURNAL_PERIODE || '');
+  if(!m) return;
+  let y = parseInt(m[1],10), mo = parseInt(m[2],10) + delta;
+  while(mo < 1){ mo += 12; y--; }
+  while(mo > 12){ mo -= 12; y++; }
+  setJournalPeriode(y + '-' + String(mo).padStart(2,'0'));
+}
+function journalDocuments(e){
+  const docs = [];
+  if(e.document_id){
+    const d = byId('compta_documents', e.document_id);
+    if(d) docs.push(d);
+  }
+  if(e.paiement_id){
+    rows('compta_paiement_allocations')
+      .filter(a => String(a.paiement_id) === String(e.paiement_id) && a.document_id)
+      .forEach(a => {
+        const d = byId('compta_documents', a.document_id);
+        if(d && !docs.some(x => String(x.id) === String(d.id))) docs.push(d);
+      });
+  }
+  return docs;
+}
+function journalCompteTiers(l, compte){
+  const t = l.tiers_id ? byId('compta_tiers', l.tiers_id) : null;
+  if(!t) return {general: compte, tiersCompte:null, tiers:null};
+  const code = String((compte && compte.code) || '');
+  const prefereFournisseur = code.startsWith('441') || journalNorm(t.type).includes('fournisseur');
+  const tiersCompteId = prefereFournisseur
+    ? (t.compte_fournisseur_id || t.compte_client_id)
+    : (t.compte_client_id || t.compte_fournisseur_id);
+  const tiersCompte = tiersCompteId ? byId('compta_comptes', tiersCompteId) : null;
+  let general = compte;
+  if(compte && tiersCompte && String(compte.id) === String(tiersCompte.id) && code.length > 4){
+    general = rows('compta_comptes')
+      .filter(c => String(c.id) !== String(compte.id) && code.startsWith(String(c.code)))
+      .sort((a,b)=>String(b.code).length - String(a.code).length)[0] || compte;
+  }
+  return {general: general, tiersCompte: tiersCompte, tiers: t};
+}
 function renderJournal(){
-  const ecs = filteredEcritures();
-  let td=0, tc=0;
-  const cards = ecs.map(e=>{
-    const rowsL = linesOf(e.id).map(l=>{
-      td+=num(l.debit); tc+=num(l.credit);
-      const tiers = tiersLabel(l.tiers_id);
-      const lib = (l.libelle && l.libelle!==e.libelle) ? l.libelle : '';
-      const sub = [tiers,lib].filter(Boolean).join(' • ');
-      return '<tr><td style="white-space:normal"><b>'+esc(compteLabel(l.compte_id))+'</b>'+
-        (sub?'<div class="small">'+esc(sub)+'</div>':'')+'</td>'+
-        '<td class="num">'+(num(l.debit)?fmt(l.debit):'')+'</td>'+
-        '<td class="num">'+(num(l.credit)?fmt(l.credit):'')+'</td></tr>';
+  const journaux = sortedJournaux();
+  const exId = $('fExercice').value;
+  const exObj = exId ? byId('compta_exercices', exId) : null;
+  const q = searchText();
+  const allEcs = rows('compta_ecritures').filter(e => !exId || String(e.exercice_id) === exId);
+
+  let years = [];
+  if(exObj && exObj.annee) years = [String(exObj.annee)];
+  else {
+    years = [...new Set(allEcs.map(e=>String(e.date_ecriture || '').slice(0,4)).filter(y=>/^\d{4}$/.test(y)))].sort();
+    if(!years.length) years = [String(new Date().getFullYear())];
+  }
+  const periodes = [];
+  years.forEach(y => { for(let m=1;m<=12;m++) periodes.push(y + '-' + String(m).padStart(2,'0')); });
+  if(!periodes.includes(JOURNAL_PERIODE)){
+    const withData = periodes.filter(p => allEcs.some(e=>String(e.date_ecriture || '').slice(0,7) === p));
+    JOURNAL_PERIODE = withData.length ? withData[withData.length-1] : periodes[0];
+    localStorage.setItem('compta_journal_periode', JOURNAL_PERIODE);
+  }
+  if(!journaux.some(j=>String(j.id) === String(JOURNAL_ID))){
+    const bq = journaux.find(j=>journalKind(j) === 'banques');
+    const lastEc = allEcs.slice().sort((a,b)=>String(b.date_ecriture).localeCompare(String(a.date_ecriture)))[0];
+    JOURNAL_ID = bq ? bq.id : (lastEc ? lastEc.journal_id : (journaux[0] ? journaux[0].id : ''));
+    if(JOURNAL_ID) localStorage.setItem('compta_journal_id', JOURNAL_ID);
+  }
+  const journal = journaux.find(j=>String(j.id) === String(JOURNAL_ID)) || null;
+  const kind = journalKind(journal);
+  const isTresorerie = kind === 'banques' || kind === 'caisse';
+
+  const ecs = allEcs
+    .filter(e => String(e.journal_id) === String(JOURNAL_ID)
+      && String(e.date_ecriture || '').slice(0,7) === JOURNAL_PERIODE
+      && ecritureMatchesSearch(e, q))
+    .sort((a,b)=>String(a.date_ecriture).localeCompare(String(b.date_ecriture))
+      || num(a.numero_sequence)-num(b.numero_sequence)
+      || String(a.numero || '').localeCompare(String(b.numero || '')));
+
+  let td = 0, tc = 0;
+  const body = [];
+  ecs.forEach((e, gi) => {
+    const docs = journalDocuments(e);
+    const pay = e.paiement_id ? byId('compta_paiements', e.paiement_id) : null;
+    const docNums = docs.map(d=>d.numero).filter(Boolean).join(', ');
+    const lines = linesOf(e.id);
+    lines.forEach((l, li) => {
+      td += num(l.debit); tc += num(l.credit);
+      const compte = byId('compta_comptes', l.compte_id);
+      const pair = journalCompteTiers(l, compte);
+      const general = pair.general;
+      const tiersCompte = pair.tiersCompte;
+      const tiers = pair.tiers;
+      const jour = String(e.date_ecriture || '').slice(8,10).replace(/^0/,'');
+      const nPiece = (e.numero_sequence !== null && e.numero_sequence !== undefined && e.numero_sequence !== '')
+        ? e.numero_sequence : (e.numero || '');
+      const reference = e.reference_piece || l.reference_piece || (pay && pay.reference)
+        || (docNums ? 'Fac N° : ' + docNums : '');
+      const libelle = l.libelle || e.libelle || '';
+      const echeance = l.date_echeance || e.date_echeance
+        || (docs[0] && docs[0].date_echeance) || (pay && pay.date_echeance) || '';
+      const pointage = l.pointage || l.lettrage || l.code_lettrage || l.lettre_lettrage
+        || (l.pointe ? '✓' : '') || e.pointage || '';
+      const statut = String(e.statut || '');
+      body.push('<tr class="' + (gi % 2 ? 'jAlt' : '') + '">' +
+        '<td title="' + esc(dfr(e.date_ecriture)) + '">' + esc(jour) + '</td>' +
+        '<td title="' + esc(e.numero || '') + '">' + esc(nPiece) + '</td>' +
+        '<td>' + esc(docNums) + '</td>' +
+        '<td>' + esc(reference) + '</td>' +
+        '<td class="compteCell"><span class="code">' + esc(general ? general.code : '') + '</span>' +
+          (general && general.libelle ? '<div class="small">' + esc(general.libelle) + '</div>' : '') + '</td>' +
+        '<td class="compteCell">' + (tiersCompte ? '<span class="code">' + esc(tiersCompte.code) + '</span>' : '') +
+          (tiers ? '<div class="small">' + esc(tiers.nom) + '</div>' : '') + '</td>' +
+        '<td class="libelle">' + esc(libelle) +
+          (tiers && !libelle.toLowerCase().includes(String(tiers.nom || '').toLowerCase())
+            ? '<div class="small">' + esc(tiers.nom) + '</div>' : '') +
+          (statut && statut !== 'valide' && statut !== 'validee'
+            ? ' <span class="badge">' + esc(statut) + '</span>' : '') + '</td>' +
+        '<td>' + esc(dateShort(echeance)) + '</td>' +
+        '<td>' + esc(pointage) + '</td>' +
+        '<td class="num">' + (num(l.debit) ? fmt(l.debit) : '') + '</td>' +
+        '<td class="num">' + (num(l.credit) ? fmt(l.credit) : '') + '</td>' +
+        '<td class="noprint">' + (li === 0
+          ? '<button class="journalDel" title="Supprimer cette écriture" onclick="deleteEcriture(\'' + esc(e.id) + '\')">×</button>'
+          : '') + '</td></tr>');
     });
-    return '<div class="card" style="background:#f8fafc;margin:0 0 10px">'+
-      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'+
-      '<b>'+dfr(e.date_ecriture)+' • '+esc(journalLabel(e.journal_id))+'</b>'+
-      (e.statut?'<span class="badge">'+esc(e.statut)+'</span>':'')+
-      '<button class="btnR noprint" style="padding:5px 10px" onclick="deleteEcriture(\''+esc(e.id)+'\')">Supprimer</button></div>'+
-      '<div style="margin-top:5px"><b>'+esc(e.libelle||'')+'</b></div>'+
-      '<div class="small">Référence : '+esc(e.reference_piece||'—')+(e.numero?' • Numéro : '+esc(e.numero):'')+'</div>'+
-      '<div style="margin-top:8px">'+table([['Compte'],['Débit',1],['Crédit',1]], rowsL, '')+'</div></div>';
   });
-  $('tab-journal').innerHTML = '<h2>Journal</h2><p class="muted">'+ecs.length+' écriture(s) • Débit : <b>'+fmt(td)+'</b> • Crédit : <b>'+fmt(tc)+'</b></p>' +
-    (cards.join('') || '<p class="muted">Aucune écriture</p>');
+
+  let ancien = null, nouveau = null, tresoCodes = '';
+  if(isTresorerie){
+    const prefix = kind === 'banques' ? '514' : '516';
+    let tresoIds = rows('compta_comptes_financiers')
+      .filter(c => {
+        const t = journalNorm(c.type);
+        const compte = byId('compta_comptes', c.compte_id);
+        const code = String((compte && compte.code) || '');
+        return kind === 'banques'
+          ? (t.includes('banque') || code.startsWith('514'))
+          : (t.includes('caisse') || code.startsWith('516'));
+      })
+      .map(c=>String(c.compte_id));
+    if(!tresoIds.length){
+      tresoIds = rows('compta_comptes')
+        .filter(c=>String(c.code).startsWith(prefix)).map(c=>String(c.id));
+    }
+    tresoIds = [...new Set(tresoIds)];
+    tresoCodes = tresoIds.map(id=>{ const c = byId('compta_comptes', id); return c ? c.code : ''; })
+      .filter(Boolean).join(', ');
+    const debut = JOURNAL_PERIODE + '-01';
+    const fin = JOURNAL_PERIODE + '-31';
+    const ecById = {};
+    rows('compta_ecritures').forEach(e=>{ ecById[String(e.id)] = e; });
+    ancien = 0;
+    rows('compta_ecriture_lignes').forEach(l => {
+      if(!tresoIds.includes(String(l.compte_id))) return;
+      const e = ecById[String(l.ecriture_id)];
+      if(!e) return;
+      const d = String(e.date_ecriture || '').slice(0,10);
+      const j = byId('compta_journaux', e.journal_id);
+      if(d < debut || (journalKind(j) === 'nouveaux' && d >= debut && d <= fin)){
+        ancien += num(l.debit) - num(l.credit);
+      }
+    });
+    let mouvement = 0;
+    ecs.forEach(e => linesOf(e.id).forEach(l => {
+      if(tresoIds.includes(String(l.compte_id))) mouvement += num(l.debit) - num(l.credit);
+    }));
+    nouveau = ancien + mouvement;
+  }
+  const equilibre = Math.abs(td - tc) < 0.005;
+
+  const periodeOptions = periodes.map(p => {
+    const n = allEcs.filter(e=>String(e.date_ecriture || '').slice(0,7) === p).length;
+    return '<option value="' + p + '"' + (p === JOURNAL_PERIODE ? ' selected' : '') + '>' +
+      esc(periodeLabel(p)) + (n ? ' (' + n + ')' : '') + '</option>';
+  }).join('');
+  const journalOptions = journaux.map(j => {
+    const n = allEcs.filter(e=>String(e.journal_id) === String(j.id)
+      && String(e.date_ecriture || '').slice(0,7) === JOURNAL_PERIODE).length;
+    return '<option value="' + esc(j.id) + '"' + (String(j.id) === String(JOURNAL_ID) ? ' selected' : '') + '>' +
+      esc(journalDisplay(j)) + (n ? ' (' + n + ')' : '') + '</option>';
+  }).join('');
+
+  $('tab-journal').innerHTML =
+    '<h2>Journal</h2>' +
+    '<div class="journalTools noprint">' +
+      '<div><label>Période</label><select id="jPeriode" onchange="setJournalPeriode(this.value)">' + periodeOptions + '</select></div>' +
+      '<div><label>Journal</label><select id="jJournal" onchange="setJournalId(this.value)">' + journalOptions + '</select></div>' +
+      '<div style="flex:0;min-width:0"><label>&nbsp;</label><span style="display:flex;gap:6px">' +
+        '<button class="btn2" onclick="moveJournalMonth(-1)" title="Mois précédent">‹</button>' +
+        '<button class="btn2" onclick="moveJournalMonth(1)" title="Mois suivant">›</button></span></div>' +
+    '</div>' +
+    '<p class="small noprint">La Période du Journal remplace Date début / Date fin ci-dessus. La Recherche reste active.</p>' +
+    '<div class="journalTitle">Journal : ' + esc(journal ? (journal.libelle || journalDisplay(journal)) : '—') +
+      ' / ' + esc(periodeLabel(JOURNAL_PERIODE)) + '</div>' +
+    '<div class="journalSummary">' +
+      '<div><span>Ancien solde</span><b>' + (ancien === null ? '—' : fmt(ancien)) + '</b></div>' +
+      '<div><span>Totaux journal</span><b>' + fmt(td) + ' / ' + fmt(tc) + '</b>' +
+        '<span style="text-transform:none;letter-spacing:0">Débit / Crédit</span></div>' +
+      '<div><span>Nouveau solde</span><b>' + (nouveau === null ? '—' : fmt(nouveau)) + '</b></div>' +
+      '<div><span>' + (isTresorerie ? 'Solde compte' : 'Équilibre') + '</span><b>' +
+        (isTresorerie ? fmt(nouveau)
+          : (equilibre ? 'Équilibré ✓' : 'Différence ' + fmt(td - tc))) + '</b>' +
+        (tresoCodes ? '<span style="text-transform:none;letter-spacing:0">Compte ' + esc(tresoCodes) + '</span>' : '') +
+      '</div>' +
+    '</div>' +
+    (q ? '<div class="warn">Recherche active : « ' + esc(q) + ' » — les totaux sont ceux des lignes affichées.</div>' : '') +
+    '<p class="muted">' + ecs.length + ' écriture(s) • ' + body.length + ' ligne(s)</p>' +
+    (journaux.length ? '' : '<div class="warn">Aucun journal trouvé dans compta_journaux.</div>') +
+    '<div class="tableWrap"><table class="journalTable"><thead><tr>' +
+      '<th>Jour</th><th>N° pièce</th><th>N° facture</th><th>Référence</th>' +
+      '<th>N° compte général</th><th>N° compte tiers</th><th>Libellé écriture</th>' +
+      '<th>Date échéance</th><th>Point.</th><th class="num">Débit</th><th class="num">Crédit</th>' +
+      '<th class="noprint"></th></tr></thead><tbody>' +
+      (body.join('') || '<tr><td colspan="12" class="muted">Aucune écriture dans ce journal pour ' +
+        esc(periodeLabel(JOURNAL_PERIODE)) + '. Changez la Période ou le Journal ci-dessus.</td></tr>') +
+      '</tbody><tfoot><tr><td colspan="9">Totaux journal</td>' +
+      '<td class="num">' + fmt(td) + '</td><td class="num">' + fmt(tc) + '</td><td class="noprint"></td></tr></tfoot>' +
+    '</table></div>';
 }
 function renderGrandLivre(){
   const comptes = rows('compta_comptes').slice().sort((a,b)=>String(a.code).localeCompare(String(b.code)));
