@@ -76,6 +76,8 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
 .bilanSep{border-left:3px solid #0f3b5e}
 @media print{.bilanTable{min-width:0;font-size:10px}.bilanTable td.lib{min-width:140px}}
 @media print{header,nav,#syncBar,.noprint{display:none!important}main{padding:0}.card{box-shadow:none;border:1px solid #ddd}.tableWrap{overflow:visible}}
+.printOnly{display:none}
+@media print{.printOnly{display:block}.screenOnly{display:none!important}.balancePrint table{min-width:0;font-size:10px}}
 </style>
 </head>
 <body>
@@ -836,6 +838,23 @@ function setBalanceMode(mode){
   try{ localStorage.setItem('compta_balance_mode', mode); }catch(e){}
   renderBalance();
 }
+function setBalanceCols(cols){
+  window.__BALANCE_COLS = cols;
+  try{ localStorage.setItem('compta_balance_cols', cols); }catch(e){}
+  renderBalance();
+}
+function setBalanceSoldes(show){
+  window.__BALANCE_SOLDES = !!show;
+  try{ localStorage.setItem('compta_balance_soldes', show ? '1' : '0'); }catch(e){}
+  renderBalance();
+}
+function setBalanceSearch(inp){
+  window.__BALANCE_SEARCH = inp.value;
+  const pos = inp.selectionStart;
+  renderBalance();
+  const el = $('balanceSearch');
+  if(el){ el.focus(); try{ el.setSelectionRange(pos,pos); }catch(e){} }
+}
 /* ---------- Bilan Actif / Passif ----------
    Situation cumulée de l'exercice jusqu'à la date fin.
    La recherche et la date début sont ignorées : un bilan est une
@@ -1056,23 +1075,56 @@ function renderBalance(){
   if(!['groupe4','detail8','bilan3'].includes(mode)) mode = 'groupe4';
   window.__BALANCE_MODE = mode;
 
+  const btnMode = (m,label) => '<button class="'+(mode===m?'btnG':'btn2')+
+    '" onclick="setBalanceMode(\''+m+'\')">'+label+'</button>';
+
   if(mode === 'bilan3'){
-    const btnB = (m,label) => '<button class="'+(mode===m?'btnG':'btn2')+
-      '" onclick="setBalanceMode(\''+m+'\')">'+label+'</button>';
     $('tab-balance').innerHTML = '<h2>Bilan</h2>' +
       '<div class="row noprint">' +
-        btnB('groupe4','Regroupée 4 chiffres') +
-        btnB('detail8','Détaillée 8 chiffres') +
-        btnB('bilan3','Bilan Actif / Passif') +
+        btnMode('groupe4','Regroupée 4 chiffres') +
+        btnMode('detail8','Détaillée 8 chiffres') +
+        btnMode('bilan3','Bilan Actif / Passif') +
       '</div>' + renderBilanHtml();
     return;
   }
 
-  /* groupe4 (défaut) : 34210001 + 34210002 -> 3421
-     detail8 : chaque client / fournisseur / banque / caisse séparément
-     bilan3 : 3421 -> 342, 5141 -> 514, base du bilan */
+  let cols = window.__BALANCE_COLS || '';
+  if(!cols){
+    try{ cols = localStorage.getItem('compta_balance_cols') || ''; }catch(e){ cols = ''; }
+  }
+  if(cols !== '6') cols = '4';
+  window.__BALANCE_COLS = cols;
+
+  let showSoldes = window.__BALANCE_SOLDES;
+  if(showSoldes === undefined){
+    try{ showSoldes = localStorage.getItem('compta_balance_soldes') !== '0'; }catch(e){ showSoldes = true; }
+  }
+  window.__BALANCE_SOLDES = !!showSoldes;
+  const balanceSearch = String(window.__BALANCE_SEARCH || '');
+  const q = balanceSearch.trim().toLowerCase();
+
+  /* Balance de période :
+     - Ouverture : solde net des écritures validées avant la Date début
+     - Mouvements : écritures validées entre Date début et Date fin
+     - Clôture : Ouverture + Mouvements
+     La Recherche globale est ignorée ici, la recherche ci-dessous
+     filtre uniquement les comptes affichés. */
+  const ex = $('fExercice').value;
+  const debut = $('fDebut').value;
+  const fin = $('fFin').value;
+  const ecs = {};
+  rows('compta_ecritures').forEach(e=>{
+    if(!ecritureEstValidee(e)) return;
+    if(ex && String(e.exercice_id) !== ex) return;
+    const date = String(e.date_ecriture || '').slice(0,10);
+    if(debut && date < debut) ecs[String(e.id)] = 'ouverture';
+    else if((!debut || date >= debut) && (!fin || date <= fin)) ecs[String(e.id)] = 'mouvement';
+  });
+
   const map = {};
-  filteredLines().forEach(l=>{
+  rows('compta_ecriture_lignes').forEach(l=>{
+    const kind = ecs[String(l.ecriture_id)];
+    if(!kind) return;
     const compte = byId('compta_comptes', l.compte_id);
     const code = compte ? String(compte.code || '') : '';
     let key, displayCode, libelle;
@@ -1080,61 +1132,113 @@ function renderBalance(){
       key = 'id:' + String(l.compte_id);
       displayCode = code8(code);
       libelle = compte ? compte.libelle : 'Compte inconnu';
-    }else if(mode === 'bilan3'){
-      key = code.slice(0,3) || '?';
-      displayCode = key;
-      libelle = compteLibelle3(key, compte ? compteGeneral4(code).libelle : '');
     }else{
       key = code4(code) || '?';
       displayCode = key;
       libelle = compte ? compteGeneral4(code).libelle : 'Compte inconnu';
     }
-    if(!map[key]) map[key] = {code:displayCode, libelle:libelle, debit:0, credit:0, details:new Set()};
-    map[key].debit += num(l.debit);
-    map[key].credit += num(l.credit);
+    if(!map[key]) map[key] = {code:displayCode, libelle:libelle, ouverture:0,
+      debit:0, credit:0, details:new Set()};
+    if(kind === 'ouverture') map[key].ouverture += num(l.debit) - num(l.credit);
+    else { map[key].debit += num(l.debit); map[key].credit += num(l.credit); }
     if(mode === 'detail8'){ if(code) map[key].details.add(code4(code)); }
-    else if(mode === 'bilan3'){ if(code) map[key].details.add(code4(code)); }
     else if(code){ map[key].details.add(code8(code)); }
   });
 
-  let td=0, tc=0, tsd=0, tsc=0;
-  const body = Object.values(map)
+  const allRows = Object.values(map)
     .sort((a,b)=>String(a.code).localeCompare(String(b.code)))
     .map(x=>{
-      const s = x.debit - x.credit;
-      td += x.debit; tc += x.credit;
-      if(s > 0) tsd += s; else tsc += -s;
-      const details = [...x.details].sort();
-      let sub = '';
-      if(mode === 'detail8' && details.length){
-        sub = '<div class="small">Compte général ' + esc(details[0]) + '</div>';
-      }else if(details.length > 1 || (details.length === 1 && details[0] !== x.code)){
-        sub = '<div class="small">' + esc(details.join(', ')) + '</div>';
-      }
-      return '<tr><td><b>'+esc(x.code)+'</b></td><td>'+esc(x.libelle)+sub+
-        '</td><td class="num">'+fmt(x.debit)+'</td><td class="num">'+fmt(x.credit)+
-        '</td><td class="num">'+(s>0?fmt(s):'')+'</td><td class="num">'+(s<0?fmt(-s):'')+'</td></tr>';
+      x.ouverture = Math.round(x.ouverture*100)/100;
+      x.cloture = Math.round((x.ouverture + x.debit - x.credit)*100)/100;
+      return x;
     });
+  const nbSoldes = allRows.filter(x=>Math.abs(x.cloture) < 0.005).length;
+  const shownRows = allRows.filter(x=>{
+    if(!showSoldes && Math.abs(x.cloture) < 0.005) return false;
+    if(!q) return true;
+    const hay = (x.code+' '+x.libelle+' '+[...x.details].join(' ')).toLowerCase();
+    return hay.includes(q);
+  });
 
-  const btn = (m,label) => '<button class="'+(mode===m?'btnG':'btn2')+
-    '" onclick="setBalanceMode(\''+m+'\')">'+label+'</button>';
+  const amountDC = v => Math.abs(v) < 0.005 ? '' : fmt(Math.abs(v));
+  const rowCells = x=>{
+    const details = [...x.details].sort();
+    let sub = '';
+    if(mode === 'detail8' && details.length){
+      sub = '<div class="small">Compte général ' + esc(details[0]) + '</div>';
+    }else if(details.length > 1 || (details.length === 1 && details[0] !== x.code)){
+      sub = '<div class="small">' + esc(details.join(', ')) + '</div>';
+    }
+    return '<td><b>'+esc(x.code)+'</b></td><td>'+esc(x.libelle)+sub+'</td>';
+  };
+  const totals = rowsToTotal => rowsToTotal.reduce((t,x)=>{
+    t.ouvD += x.ouverture > 0 ? x.ouverture : 0;
+    t.ouvC += x.ouverture < 0 ? -x.ouverture : 0;
+    t.debit += x.debit; t.credit += x.credit;
+    t.cloD += x.cloture > 0 ? x.cloture : 0;
+    t.cloC += x.cloture < 0 ? -x.cloture : 0;
+    return t;
+  }, {ouvD:0,ouvC:0,debit:0,credit:0,cloD:0,cloC:0});
+  const t = totals(shownRows);
+  const totalLabel = q ? 'Totaux affichés' : 'Totaux';
+
+  const body4 = shownRows.map(x=>'<tr>'+rowCells(x)+
+    '<td class="num">'+fmt(x.debit)+'</td><td class="num">'+fmt(x.credit)+'</td>'+
+    '<td class="num">'+(x.cloture>0?amountDC(x.cloture):'')+'</td>'+
+    '<td class="num">'+(x.cloture<0?amountDC(x.cloture):'')+'</td></tr>');
+  const table4 = table(
+    [['Code'],['Compte'],['Mouvements Débit',1],['Mouvements Crédit',1],['Solde Débiteur',1],['Solde Créditeur',1]],
+    body4,
+    '<td colspan="2">'+totalLabel+'</td><td class="num">'+fmt(t.debit)+'</td><td class="num">'+fmt(t.credit)+
+    '</td><td class="num">'+fmt(t.cloD)+'</td><td class="num">'+fmt(t.cloC)+'</td>');
+
+  const body6 = shownRows.map(x=>'<tr>'+rowCells(x)+
+    '<td class="num">'+(x.ouverture>0?amountDC(x.ouverture):'')+'</td>'+
+    '<td class="num">'+(x.ouverture<0?amountDC(x.ouverture):'')+'</td>'+
+    '<td class="num">'+fmt(x.debit)+'</td><td class="num">'+fmt(x.credit)+'</td>'+
+    '<td class="num">'+(x.cloture>0?amountDC(x.cloture):'')+'</td>'+
+    '<td class="num">'+(x.cloture<0?amountDC(x.cloture):'')+'</td></tr>');
+  const table6 = table(
+    [['Code'],['Compte'],['Ouverture Débit',1],['Ouverture Crédit',1],
+     ['Mouvements Débit',1],['Mouvements Crédit',1],['Clôture Débit',1],['Clôture Crédit',1]],
+    body6,
+    '<td colspan="2">'+totalLabel+'</td><td class="num">'+fmt(t.ouvD)+'</td><td class="num">'+fmt(t.ouvC)+
+    '</td><td class="num">'+fmt(t.debit)+'</td><td class="num">'+fmt(t.credit)+
+    '</td><td class="num">'+fmt(t.cloD)+'</td><td class="num">'+fmt(t.cloC)+'</td>');
+
+  const btnCols = (c,label) => '<button class="'+(cols===c?'btnG':'btn2')+
+    '" onclick="setBalanceCols(\''+c+'\')">'+label+'</button>';
   const explain = mode === 'detail8'
     ? 'Chaque client, fournisseur, banque ou caisse séparément, en <b>8 chiffres</b>.'
-    : (mode === 'bilan3'
-      ? 'Regroupement en <b>3 chiffres</b>, la base du bilan : 3421 → 342, 5141 → 514.'
-      : 'Chaque compte général regroupe ses comptes détaillés en <b>4 chiffres</b> : 34210001 + 34210002 → 3421.');
+    : 'Chaque compte général regroupe ses comptes détaillés en <b>4 chiffres</b> : 34210001 + 34210002 → 3421.';
+  const periode = debut
+    ? 'Ouverture : solde avant le <b>'+dfr(debut)+'</b>. Mouvements : du <b>'+dfr(debut)+'</b>'+
+      (fin ? ' au <b>'+dfr(fin)+'</b>' : '')+'.'
+    : 'Sans Date début, l’ouverture est à <b>0</b> et les mouvements couvrent tout l’exercice'+
+      (fin ? ' jusqu’au <b>'+dfr(fin)+'</b>' : '')+'.';
 
   $('tab-balance').innerHTML = '<h2>Balance</h2>' +
     '<div class="row noprint">' +
-      btn('groupe4','Regroupée 4 chiffres') +
-      btn('detail8','Détaillée 8 chiffres') +
-      btn('bilan3','Bilan Actif / Passif') +
+      btnMode('groupe4','Regroupée 4 chiffres') +
+      btnMode('detail8','Détaillée 8 chiffres') +
+      btnMode('bilan3','Bilan Actif / Passif') +
     '</div>' +
-    '<p class="small">'+explain+'</p>' +
-    table([['Code'],['Compte'],['Débit',1],['Crédit',1],['Solde Débiteur',1],['Solde Créditeur',1]], body,
-      '<td colspan="2">Totaux</td><td class="num">'+fmt(td)+'</td><td class="num">'+fmt(tc)+
-      '</td><td class="num">'+fmt(tsd)+'</td><td class="num">'+fmt(tsc)+'</td>');
+    '<div class="row noprint" style="margin-top:8px">' +
+      btnCols('4','4 colonnes') + btnCols('6','6 colonnes') +
+      '<label style="display:flex;align-items:center;gap:6px;margin:0">' +
+      '<input type="checkbox" '+(showSoldes?'checked':'')+' onchange="setBalanceSoldes(this.checked)"> ' +
+      'Afficher les comptes soldés'+(nbSoldes ? ' ('+nbSoldes+')' : '')+'</label>' +
+    '</div>' +
+    '<div class="noprint" style="margin:8px 0"><label>Recherche compte</label>' +
+      '<input id="balanceSearch" style="width:100%" placeholder="Code ou compte : 34, 3421, Clients, Banque..." ' +
+      'value="'+esc(balanceSearch)+'" oninput="setBalanceSearch(this)"></div>' +
+    '<p class="small">'+explain+' '+periode+' L’impression sort toujours en <b>6 colonnes</b>.</p>' +
+    (searchText() ? '<div class="warn">La <b>Recherche globale</b> du haut est ignorée dans la Balance. Utilisez la <b>Recherche compte</b> ci-dessus.</div>' : '') +
+    (!showSoldes && nbSoldes ? '<p class="small">'+nbSoldes+' compte(s) soldé(s) masqué(s).</p>' : '') +
+    '<div class="screenOnly">' + (cols === '6' ? table6 : table4) + '</div>' +
+    '<div class="printOnly balancePrint"><h3>Balance 6 colonnes</h3>' + table6 + '</div>';
 }
+
 function compteFinPrefix(c){
   const compte = byId('compta_comptes', c.compte_id);
   const code = String((compte && compte.code) || '');
