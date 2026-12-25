@@ -77,6 +77,8 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
 @media print{.bilanTable{min-width:0;font-size:10px}.bilanTable td.lib{min-width:140px}}
 @media print{header,nav,#syncBar,.noprint{display:none!important}main{padding:0}.card{box-shadow:none;border:1px solid #ddd}.tableWrap{overflow:visible}}
 .printOnly{display:none}
+.glTable{min-width:1120px}.glTable td.libelle{min-width:220px;white-space:normal}
+@media print{.glTable{min-width:0;font-size:9px}.glTable td.libelle{min-width:150px}}
 @media print{.printOnly{display:block}.screenOnly{display:none!important}.balancePrint table{min-width:0;font-size:10px}}
 </style>
 </head>
@@ -723,83 +725,243 @@ function compteGeneral4(code){
   return {code:c4, libelle: c4 === '3421' ? 'Clients'
     : (c4 === '4411' ? 'Fournisseurs' : (first ? first.libelle : ''))};
 }
+function setGrandLivreMode(mode){
+  window.__GL_MODE = mode;
+  window.__GL_COMPTE = '';
+  try{
+    localStorage.setItem('compta_gl_mode', mode);
+    localStorage.removeItem('compta_gl_compte');
+  }catch(e){}
+  renderGrandLivre();
+}
+function setGrandLivreCompte(value){
+  window.__GL_COMPTE = value;
+  try{
+    if(value) localStorage.setItem('compta_gl_compte', value);
+    else localStorage.removeItem('compta_gl_compte');
+  }catch(e){}
+  renderGrandLivre();
+}
+function setGrandLivreSearch(inp){
+  window.__GL_SEARCH = inp.value;
+  const pos = inp.selectionStart;
+  renderGrandLivre();
+  const el = $('glSearch');
+  if(el){ el.focus(); try{ el.setSelectionRange(pos,pos); }catch(e){} }
+}
+function soldeDC(v){
+  v = Math.round(num(v)*100)/100;
+  if(Math.abs(v) < 0.005) return '0,00';
+  return fmt(Math.abs(v)) + (v > 0 ? ' D' : ' C');
+}
 function renderGrandLivre(){
-  const currentRaw = $('glCompte') ? $('glCompte').value : '';
-  const ecs = {}; filteredEcritures().forEach(e=>ecs[String(e.id)]=e);
-  const lines = filteredLines().filter(l=>ecs[String(l.ecriture_id)]);
+  let mode = window.__GL_MODE || '';
+  if(!mode){
+    try{ mode = localStorage.getItem('compta_gl_mode') || ''; }catch(e){ mode = ''; }
+  }
+  if(mode !== 'detail8') mode = 'groupe4';
+  window.__GL_MODE = mode;
 
-  /* Regroupement par compte général sur 4 chiffres :
-     34210001 + 34210002 -> 3421, 44110001 -> 4411, 34552 -> 3455 */
+  let selected = window.__GL_COMPTE;
+  if(selected === undefined){
+    try{ selected = localStorage.getItem('compta_gl_compte') || ''; }catch(e){ selected = ''; }
+  }
+  selected = String(selected || '');
+  const glSearch = String(window.__GL_SEARCH || '');
+  const q = glSearch.trim().toLowerCase();
+
+  /* Grand Livre de période :
+     - Ouverture : solde net avant la Date début, dans l'exercice choisi
+     - Lignes : écritures validées entre Date début et Date fin
+     - Solde progressif : Ouverture + Débit - Crédit, affiché en D / C
+     La Recherche globale est ignorée ici. */
+  const ex = $('fExercice').value;
+  const debut = $('fDebut').value;
+  const fin = $('fFin').value;
+  const ecs = {};
+  rows('compta_ecritures').forEach(e=>{
+    if(!ecritureEstValidee(e)) return;
+    if(ex && String(e.exercice_id) !== ex) return;
+    const date = String(e.date_ecriture || '').slice(0,10);
+    if(debut && date < debut) ecs[String(e.id)] = {e:e, kind:'ouverture'};
+    else if((!debut || date >= debut) && (!fin || date <= fin)) ecs[String(e.id)] = {e:e, kind:'mouvement'};
+  });
+
+  const groupInfo = compte=>{
+    const code = compte ? String(compte.code || '') : '';
+    if(mode === 'detail8'){
+      return {key:'id:' + String(compte ? compte.id : ''), code:code8(code),
+        libelle:compte ? compte.libelle : 'Compte inconnu'};
+    }
+    const c4 = code4(code) || '?';
+    return {key:c4, code:c4, libelle:compte ? (compteGeneral4(code).libelle || '') : 'Compte inconnu'};
+  };
+
   const groups = {};
-  lines.forEach(l=>{
+  const ensureGroup = compte=>{
+    const info = groupInfo(compte);
+    if(!groups[info.key]){
+      groups[info.key] = {key:info.key, code:info.code, libelle:info.libelle,
+        ouverture:0, lines:[], details:new Set(), tiers:new Set()};
+    }
+    return groups[info.key];
+  };
+  rows('compta_ecriture_lignes').forEach(l=>{
+    const item = ecs[String(l.ecriture_id)];
+    if(!item) return;
     const compte = byId('compta_comptes', l.compte_id);
     const code = compte ? String(compte.code || '') : '';
-    const c4 = code4(code) || '?';
-    if(!groups[c4]){
-      const general = compteGeneral4(code);
-      groups[c4] = {code:c4, libelle:general.libelle || '', lines:[], details:new Set()};
-    }
-    groups[c4].lines.push(l);
-    if(code) groups[c4].details.add(code8(code));
+    const g = ensureGroup(compte);
+    if(item.kind === 'ouverture') g.ouverture += num(l.debit) - num(l.credit);
+    else g.lines.push(l);
+    if(code) g.details.add(code8(code));
+    const tiers = tiersLabel(l.tiers_id);
+    if(tiers) g.tiers.add(tiers);
   });
 
-  /* Options : tous les comptes généraux du plan, sur 4 chiffres */
+  /* Options du sélecteur : comptes du Plan, regroupés ou détaillés selon le mode */
   const optionsMap = {};
   rows('compta_comptes').forEach(c=>{
-    const c4 = code4(c.code);
-    if(c4 && !optionsMap[c4]) optionsMap[c4] = compteGeneral4(c.code).libelle || '';
+    const info = groupInfo(c);
+    if(info.code && !optionsMap[info.key]) optionsMap[info.key] = info;
   });
-  Object.keys(groups).forEach(c4=>{ if(!optionsMap[c4]) optionsMap[c4] = groups[c4].libelle; });
-  const optionCodes = Object.keys(optionsMap).sort();
-  const current = optionCodes.includes(currentRaw) ? currentRaw : '';
+  Object.values(groups).forEach(g=>{
+    if(!optionsMap[g.key]) optionsMap[g.key] = {key:g.key, code:g.code, libelle:g.libelle};
+  });
+  const options = Object.values(optionsMap)
+    .sort((a,b)=>String(a.code).localeCompare(String(b.code)));
+  if(selected && !optionsMap[selected]) selected = '';
+  window.__GL_COMPTE = selected;
 
-  const shownCodes = (current ? [current] : Object.keys(groups).sort())
-    .filter(c4=>groups[c4] || current);
-  let html = '<h2>Grand Livre</h2>' +
-    '<p class="small">Les comptes sont regroupés par <b>compte général sur 4 chiffres</b> : ' +
-    '34210001 + 34210002 → <b>3421</b>, 44110001 → <b>4411</b>.</p>' +
-    '<div class="row noprint"><div><label>Compte général (4 chiffres)</label>' +
-    '<select id="glCompte" onchange="renderGrandLivre()">' +
-    '<option value="">Tous les comptes généraux</option>' +
-    optionCodes.map(c4=>{
-      const n = groups[c4] ? groups[c4].lines.length : 0;
-      return '<option value="'+esc(c4)+'"'+(c4===current?' selected':'')+'>' +
-        esc(c4 + (optionsMap[c4] ? ' — ' + optionsMap[c4] : '') + (n ? ' ('+n+')' : '')) + '</option>';
-    }).join('') +
-    '</select></div></div>';
-
-  if(!shownCodes.length || !lines.length){
-    html += '<p class="muted">Aucune ligne dans la période choisie.</p>';
+  const allGroups = Object.values(groups)
+    .sort((a,b)=>String(a.code).localeCompare(String(b.code)));
+  const shownGroups = allGroups.filter(g=>{
+    if(selected && g.key !== selected) return false;
+    if(!q) return true;
+    const hay = (g.code+' '+g.libelle+' '+[...g.details].join(' ')+' '+[...g.tiers].join(' ')).toLowerCase();
+    return hay.includes(q);
+  });
+  if(selected && !groups[selected] && optionsMap[selected]){
+    const info = optionsMap[selected];
+    const hay = (info.code+' '+info.libelle).toLowerCase();
+    if(!q || hay.includes(q)){
+      shownGroups.push({key:info.key, code:info.code, libelle:info.libelle,
+        ouverture:0, lines:[], details:new Set(), tiers:new Set()});
+    }
   }
-  shownCodes.forEach(c4=>{
-    const g = groups[c4] || {code:c4, libelle:optionsMap[c4] || '', lines:[], details:new Set()};
+
+  const btnMode = (m,label) => '<button class="'+(mode===m?'btnG':'btn2')+
+    '" onclick="setGrandLivreMode(\''+m+'\')">'+label+'</button>';
+  const periode = debut
+    ? 'Ouverture : solde avant le <b>'+dfr(debut)+'</b>. Lignes du <b>'+dfr(debut)+'</b>'+
+      (fin ? ' au <b>'+dfr(fin)+'</b>' : '')+'.'
+    : 'Sans Date début, l’ouverture est à <b>0</b> et les lignes couvrent tout l’exercice'+
+      (fin ? ' jusqu’au <b>'+dfr(fin)+'</b>' : '')+'.';
+
+  let html = '<h2>Grand Livre</h2>' +
+    '<div class="row noprint">' +
+      btnMode('groupe4','Regroupé 4 chiffres') +
+      btnMode('detail8','Détaillé 8 chiffres') +
+    '</div>' +
+    '<div class="grid2 noprint" style="margin-top:8px">' +
+      '<div><label>'+(mode==='detail8' ? 'Compte détaillé (8 chiffres)' : 'Compte général (4 chiffres)')+'</label>' +
+      '<select id="glCompte" onchange="setGrandLivreCompte(this.value)">' +
+      '<option value="">Tous les comptes</option>' +
+      options.map(o=>{
+        const n = groups[o.key] ? groups[o.key].lines.length : 0;
+        return '<option value="'+esc(o.key)+'"'+(o.key===selected?' selected':'')+'>' +
+          esc(o.code + (o.libelle ? ' — ' + o.libelle : '') + (n ? ' ('+n+')' : '')) + '</option>';
+      }).join('') +
+      '</select></div>' +
+      '<div><label>Recherche compte</label>' +
+      '<input id="glSearch" style="width:100%" placeholder="Code ou compte : 34, 3421, Clients, Banque..." ' +
+      'value="'+esc(glSearch)+'" oninput="setGrandLivreSearch(this)"></div>' +
+    '</div>' +
+    '<p class="small">' +
+      (mode==='detail8'
+        ? 'Chaque compte du Plan est séparé en <b>8 chiffres</b> : 34210001, 44110001, 51410001.'
+        : 'Les comptes détaillés sont regroupés par <b>compte général sur 4 chiffres</b> : 34210001 + 34210002 → <b>3421</b>.') +
+      ' '+periode+' Le solde progressif est affiché en <b>D</b> ou <b>C</b>.</p>' +
+    (searchText() ? '<div class="warn">La <b>Recherche globale</b> du haut est ignorée dans le Grand Livre. Utilisez la <b>Recherche compte</b> ci-dessus.</div>' : '');
+
+  if(!shownGroups.length){
+    html += '<p class="muted">Aucun compte à afficher avec ces filtres.</p>';
+  }
+
+  shownGroups.forEach(g=>{
     const glines = g.lines.slice().sort((a,b)=>{
-      const ea=ecs[String(a.ecriture_id)], eb=ecs[String(b.ecriture_id)];
+      const ea=ecs[String(a.ecriture_id)].e, eb=ecs[String(b.ecriture_id)].e;
       return String(ea.date_ecriture).localeCompare(String(eb.date_ecriture))
+        || num(ea.numero_sequence)-num(eb.numero_sequence)
         || String(ea.numero || '').localeCompare(String(eb.numero || ''))
         || num(a.ordre)-num(b.ordre);
     });
-    let solde=0, td=0, tc=0;
-    const body = glines.map(l=>{
-      const e=ecs[String(l.ecriture_id)];
+    let solde = Math.round(g.ouverture*100)/100;
+    let td = 0, tc = 0;
+    const body = [];
+    if(debut || Math.abs(solde) >= 0.005){
+      body.push('<tr><td>'+(debut ? dfr(debut) : '')+'</td><td></td><td></td><td></td>' +
+        (mode==='groupe4' ? '<td></td>' : '') +
+        '<td></td><td class="libelle"><b>Solde d’ouverture</b></td><td></td><td></td>' +
+        '<td class="num">'+(solde>0?fmt(solde):'')+'</td>' +
+        '<td class="num">'+(solde<0?fmt(-solde):'')+'</td>' +
+        '<td class="num"><b>'+soldeDC(solde)+'</b></td></tr>');
+    }
+    glines.forEach(l=>{
+      const e = ecs[String(l.ecriture_id)].e;
       const compte = byId('compta_comptes', l.compte_id);
-      solde += num(l.debit)-num(l.credit); td+=num(l.debit); tc+=num(l.credit);
-      return '<tr><td>'+dfr(e.date_ecriture)+'</td><td>'+esc(journalLabel(e.journal_id))+'</td><td>'+esc(e.numero||'')+
-        '</td><td><b>'+esc(compte ? code8(compte.code) : '')+'</b>'+
-        (compte && compte.libelle ? '<div class="small">'+esc(compte.libelle)+'</div>' : '')+
-        '</td><td>'+esc(tiersLabel(l.tiers_id))+'</td><td>'+esc(l.libelle||e.libelle||'')+
-        '</td><td class="num">'+(num(l.debit)?fmt(l.debit):'')+'</td><td class="num">'+(num(l.credit)?fmt(l.credit):'')+
-        '</td><td class="num">'+fmt(solde)+'</td></tr>';
+      const pay = e.paiement_id ? byId('compta_paiements', e.paiement_id) : null;
+      const docs = journalDocuments(e);
+      const docNums = docs.map(d=>d.numero).filter(Boolean).join(', ');
+      const reference = e.reference_piece || l.reference_piece || (pay && pay.reference)
+        || (docNums ? 'Fac N° : ' + docNums : '');
+      const nPiece = (e.numero_sequence !== null && e.numero_sequence !== undefined && e.numero_sequence !== '')
+        ? e.numero_sequence : (e.numero || '');
+      const echeance = l.date_echeance || e.date_echeance
+        || (docs[0] && docs[0].date_echeance) || (pay && pay.date_echeance) || '';
+      const pointage = l.pointage || l.lettrage || l.code_lettrage || l.lettre_lettrage
+        || (l.pointe ? '✓' : '') || e.pointage || '';
+      solde = Math.round((solde + num(l.debit) - num(l.credit))*100)/100;
+      td += num(l.debit); tc += num(l.credit);
+      body.push('<tr><td>'+dfr(e.date_ecriture)+'</td>' +
+        '<td>'+esc(journalLabel(e.journal_id))+'</td>' +
+        '<td title="'+esc(e.numero || '')+'">'+esc(nPiece)+'</td>' +
+        '<td>'+esc(reference)+'</td>' +
+        (mode==='groupe4'
+          ? '<td><b>'+esc(compte ? code8(compte.code) : '')+'</b>' +
+            (compte && compte.libelle ? '<div class="small">'+esc(compte.libelle)+'</div>' : '') + '</td>'
+          : '') +
+        '<td>'+esc(tiersLabel(l.tiers_id))+'</td>' +
+        '<td class="libelle">'+esc(l.libelle || e.libelle || '')+'</td>' +
+        '<td>'+(echeance ? dfr(echeance) : '')+'</td>' +
+        '<td>'+esc(pointage)+'</td>' +
+        '<td class="num">'+(num(l.debit)?fmt(l.debit):'')+'</td>' +
+        '<td class="num">'+(num(l.credit)?fmt(l.credit):'')+'</td>' +
+        '<td class="num"><b>'+soldeDC(solde)+'</b></td></tr>');
     });
+
     const details = [...g.details].sort();
-    html += '<h3 style="margin-top:22px">'+esc(c4)+(g.libelle ? ' — '+esc(g.libelle) : '')+'</h3>' +
-      (details.length ? '<p class="small">Comptes détaillés regroupés : '+esc(details.join(', '))+'</p>' : '') +
-      table([['Date'],['Journal'],['Numéro'],['Compte détaillé'],['Tiers'],['Libellé'],['Débit',1],['Crédit',1],['Solde',1]], body,
-        '<td colspan="6">Totaux '+esc(c4)+'</td><td class="num">'+fmt(td)+'</td><td class="num">'+fmt(tc)+
-        '</td><td class="num">'+fmt(td-tc)+'</td>');
+    const colspan = mode==='groupe4' ? 9 : 8;
+    html += '<h3 style="margin-top:22px">'+esc(g.code)+(g.libelle ? ' — '+esc(g.libelle) : '')+'</h3>' +
+      '<p class="small">Ouverture : <b>'+soldeDC(g.ouverture)+'</b> • Mouvements : <b>'+fmt(td)+' / '+fmt(tc)+
+      '</b> • Solde final : <b>'+soldeDC(solde)+'</b>' +
+      (mode==='groupe4' && details.length ? '<br>Comptes détaillés regroupés : '+esc(details.join(', ')) : '') +
+      '</p>' +
+      '<div class="tableWrap"><table class="glTable"><thead><tr>' +
+      '<th>Date</th><th>Journal</th><th>N° pièce</th><th>Référence pièce</th>' +
+      (mode==='groupe4' ? '<th>Compte détaillé</th>' : '') +
+      '<th>Tiers</th><th>Libellé</th><th>Échéance</th><th>Point. / Lettrage</th>' +
+      '<th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th>' +
+      '</tr></thead><tbody>' +
+      (body.join('') || '<tr><td colspan="'+(colspan+3)+'" class="muted">Aucune ligne dans la période choisie.</td></tr>') +
+      '</tbody><tfoot><tr><td colspan="'+colspan+'">Totaux mouvements '+esc(g.code)+'</td>' +
+      '<td class="num">'+fmt(td)+'</td><td class="num">'+fmt(tc)+'</td>' +
+      '<td class="num">'+soldeDC(solde)+'</td></tr></tfoot></table></div>';
   });
+
   $('tab-grandlivre').innerHTML = html;
 }
+
 function compteLibelle3(code3, fallback){
   const map = {
     '111':'Capital social','114':'Réserves','116':'Report à nouveau',
