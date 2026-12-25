@@ -90,6 +90,7 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
       <button data-tab="dashboard" class="active" onclick="showTab('dashboard',this)">Tableau de bord</button>
       <button data-tab="saisie" onclick="showTab('saisie',this)">✎ Saisie</button>
       <button data-tab="documents" onclick="showTab('documents',this)">Documents</button>
+      <button data-tab="paiements" onclick="showTab('paiements',this)">Paiements</button>
       <button data-tab="journal" onclick="showTab('journal',this)">Journal</button>
       <button data-tab="grandlivre" onclick="showTab('grandlivre',this)">Grand Livre</button>
       <button data-tab="balance" onclick="showTab('balance',this)">Balance</button>
@@ -112,6 +113,7 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
     <section id="tab-dashboard" class="tab card"></section>
     <section id="tab-saisie" class="tab card hidden"></section>
     <section id="tab-documents" class="tab card hidden"></section>
+    <section id="tab-paiements" class="tab card hidden"></section>
     <section id="tab-journal" class="tab card hidden"></section>
     <section id="tab-grandlivre" class="tab card hidden"></section>
     <section id="tab-balance" class="tab card hidden"></section>
@@ -242,6 +244,7 @@ async function loadAll(){
   renderAll();
   renderSaisie();
   renderDocuments();
+  renderPaiements();
   const nbErr = Object.keys(ERRORS).length;
   setSync((nbErr ? 'Connecté avec ' + nbErr + ' table(s) en erreur • ' : 'En ligne • ') +
     new Date().toLocaleString('fr-FR') + ' • ' + (SESSION.email || ''));
@@ -674,6 +677,8 @@ function updateDocumentsList(){
       '<td class="num">'+fmt(l.quantite)+'</td><td class="num">'+fmt(l.montant_ht)+'</td>'+
       '<td class="num">'+fmt(l.montant_tva)+'</td><td class="num">'+fmt(l.montant_ttc)+'</td></tr>');
     const brouillon=String(d.statut||'brouillon')==='brouillon';
+    const valide=String(d.statut||'')==='valide';
+    const paye=docPaye(d.id), reste=docReste(d);
     return '<div class="card" style="background:#f8fafc;margin:0 0 10px">'+
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'+
       '<b>'+dfr(d.date_document)+' • '+esc(docTypeLabel(d.type_document))+'</b>'+
@@ -683,9 +688,11 @@ function updateDocumentsList(){
       (d.reference_externe?'Référence : '+esc(d.reference_externe)+' • ':'')+
       'HT '+fmt(d.total_ht)+' • TVA '+fmt(d.total_tva)+' • TTC <b>'+fmt(d.total_ttc)+'</b>'+
       (num(d.droit_timbre)?' • Timbre '+fmt(d.droit_timbre):'')+'</div>'+
+      (valide?'<div class="small">Total à payer <b>'+fmt(docTotal(d))+'</b> • Payé <b>'+fmt(paye)+'</b> • Reste <b>'+fmt(reste)+'</b></div>':'')+
       '<div style="margin-top:8px">'+table([['Désignation'],['Qté',1],['HT',1],['TVA',1],['TTC',1]],lignes,'')+'</div>'+
       (brouillon?'<div class="row noprint"><button class="btnG" onclick="validateDocument(\''+esc(d.id)+'\',this)">Valider</button>'+
       '<button class="btnR" onclick="deleteDocument(\''+esc(d.id)+'\')">Supprimer</button></div>':'')+
+      ((valide && reste>0.005)?'<div class="row noprint"><button class="btnG" onclick="goPaiementDocument(\''+esc(d.id)+'\')">'+(docSens(d)==='encaissement'?'💰 Encaisser':'💸 Payer')+' '+fmt(reste)+'</button></div>':'')+
       '</div>';
   }).join('') : '<p class="muted">Aucun document</p>';
 }
@@ -839,6 +846,254 @@ function renderDeclarations(){
     docsTable('Tableau de déduction', achats)+
     '<h3>État de salaire</h3><p class="muted">Lignes des comptes 617, 443 et 444 dans la période choisie.</p>'+
     table([['Date'],['Compte'],['Libellé'],['Débit',1],['Crédit',1]], salBody);
+}
+
+/* ===== Paiements ===== */
+let PAY_DOC_ID='';
+function docSens(d){
+  const t=String(d.type_document||'');
+  return (t==='facture_vente' || t==='avoir_achat') ? 'encaissement' : 'decaissement';
+}
+function docTotal(d){ return num(d.total_a_payer) || num(d.total_ttc); }
+function docPaye(id){
+  return rows('compta_paiement_allocations')
+    .filter(a=>String(a.document_id)===String(id))
+    .reduce((sum,a)=>{
+      const p=byId('compta_paiements',a.paiement_id);
+      return sum + ((p && String(p.statut)==='valide') ? num(a.montant_alloue) : 0);
+    },0);
+}
+function docReste(d){ return Math.round((docTotal(d)-docPaye(d.id))*100)/100; }
+function compteFinLabel(id){
+  const c=byId('compta_comptes_financiers',id);
+  if(!c) return '';
+  return c.nom + (c.banque?' — '+c.banque:'') + (c.compte_id?' ('+compteLabel(c.compte_id)+')':'');
+}
+function sensLabel(v){ return v==='encaissement'?'Encaissement':'Décaissement'; }
+function modeLabel(v){
+  return {espece:'Espèces',cheque:'Chèque',virement:'Virement',effet:'Effet',carte:'Carte',autre:'Autre'}[v] || v || '';
+}
+function payDocOptions(exerciceId, sens, tiersId, selectedId){
+  const docs=rows('compta_documents').filter(d=>{
+    if(String(d.statut)!=='valide') return false;
+    if(exerciceId && String(d.exercice_id)!==String(exerciceId)) return false;
+    if(sens && docSens(d)!==sens) return false;
+    if(tiersId && String(d.tiers_id)!==String(tiersId)) return false;
+    return docReste(d)>0.005 || String(d.id)===String(selectedId);
+  }).sort((a,b)=>String(a.date_document).localeCompare(String(b.date_document)));
+  return '<option value="">— Sans document (avance) —</option>' + docs.map(d=>
+    '<option value="'+esc(d.id)+'"'+(String(d.id)===String(selectedId)?' selected':'')+'>'+
+    esc((d.numero||docTypeLabel(d.type_document))+' • '+(d.tiers_nom_snapshot||tiersLabel(d.tiers_id))+' • Reste '+fmt(docReste(d)))+
+    '</option>').join('');
+}
+function refreshPayDocuments(){
+  if(!$('pDocument')) return;
+  const keep=$('pDocument').value;
+  $('pDocument').innerHTML=payDocOptions($('pExercice').value,$('pSens').value,$('pTiers').value,keep);
+  if(keep && !$('pDocument').value) $('pDocument').value='';
+}
+function fillFromPayDocument(){
+  const d=byId('compta_documents',$('pDocument').value);
+  if(!d) return;
+  $('pExercice').value=d.exercice_id;
+  $('pSens').value=docSens(d);
+  $('pTiers').value=d.tiers_id;
+  $('pMontant').value=docReste(d).toFixed(2);
+  refreshPayDocuments();
+  $('pDocument').value=d.id;
+}
+function goPaiementDocument(id){
+  PAY_DOC_ID=id;
+  renderPaiements();
+  showTab('paiements', document.querySelector('nav button[data-tab="paiements"]'));
+}
+function renderPaiements(){
+  if(!$('tab-paiements')) return;
+  const ex=rows('compta_exercices').slice().sort((a,b)=>num(b.annee)-num(a.annee));
+  const exSel=$('fExercice').value;
+  const doc=byId('compta_documents',PAY_DOC_ID);
+  const exObj=doc ? byId('compta_exercices',doc.exercice_id)
+                  : (ex.find(e=>String(e.id)===exSel) || ex[0]);
+  const sens=doc ? docSens(doc) : 'encaissement';
+  const tiersId=doc ? doc.tiers_id : '';
+  const dateDef=doc ? String(doc.date_document).slice(0,10) : new Date().toISOString().slice(0,10);
+  const tiers=rows('compta_tiers').slice().sort((a,b)=>String(a.nom).localeCompare(String(b.nom)));
+  const comptesFin=rows('compta_comptes_financiers').filter(c=>c.actif!==false)
+    .sort((a,b)=>String(a.nom).localeCompare(String(b.nom)));
+  $('tab-paiements').innerHTML=
+    '<h2>Paiements</h2><div id="payMsg"></div>' +
+    '<h3>Nouveau paiement</h3>' +
+    (comptesFin.length ? '' : '<div class="warn">Aucun compte financier actif dans compta_comptes_financiers. Il faut au moins une banque ou une caisse pour enregistrer un paiement.</div>') +
+    '<div class="grid2">' +
+    '<div><label>Exercice</label><select id="pExercice" style="width:100%" onchange="refreshPayDocuments()">'+
+      ex.map(e=>'<option value="'+esc(e.id)+'"'+(exObj&&String(e.id)===String(exObj.id)?' selected':'')+'>'+esc(e.annee)+'</option>').join('')+'</select></div>' +
+    '<div><label>Sens</label><select id="pSens" style="width:100%" onchange="refreshPayDocuments()">'+
+      '<option value="encaissement"'+(sens==='encaissement'?' selected':'')+'>Encaissement (client)</option>'+
+      '<option value="decaissement"'+(sens==='decaissement'?' selected':'')+'>Décaissement (fournisseur)</option></select></div>' +
+    '<div class="full"><label>Document à payer / encaisser</label><select id="pDocument" style="width:100%" onchange="fillFromPayDocument()">'+
+      payDocOptions(exObj?exObj.id:'',sens,tiersId,PAY_DOC_ID)+'</select></div>' +
+    '<div class="full"><label>Tiers *</label><select id="pTiers" style="width:100%" onchange="refreshPayDocuments()"><option value="">— Choisir un tiers —</option>'+
+      tiers.map(t=>'<option value="'+esc(t.id)+'"'+(String(t.id)===String(tiersId)?' selected':'')+'>'+esc(t.nom+(t.type?' ('+t.type+')':''))+'</option>').join('')+'</select></div>' +
+    '<div><label>Date paiement</label><input id="pDate" type="date" value="'+esc(dateDef)+'" style="width:100%"></div>' +
+    '<div><label>Montant *</label><input id="pMontant" type="number" step="0.01" min="0" value="'+(doc?docReste(doc).toFixed(2):'')+'" style="width:100%"></div>' +
+    '<div><label>Mode</label><select id="pMode" style="width:100%">'+
+      '<option value="virement">Virement</option><option value="cheque">Chèque</option>'+
+      '<option value="espece">Espèces</option><option value="carte">Carte</option><option value="autre">Autre</option></select></div>' +
+    '<div><label>Compte financier *</label><select id="pCompteFin" style="width:100%"><option value="">— Choisir banque / caisse —</option>'+
+      comptesFin.map(c=>'<option value="'+esc(c.id)+'">'+esc(compteFinLabel(c.id))+'</option>').join('')+'</select></div>' +
+    '<div><label>Référence</label><input id="pRef" style="width:100%" placeholder="N° chèque / virement"></div>' +
+    '<div><label>Banque du tiers</label><input id="pBanqueTiers" style="width:100%"></div>' +
+    '<div><label>Date échéance (chèque)</label><input id="pEcheance" type="date" style="width:100%"></div>' +
+    '<div><label>Notes</label><input id="pNotes" style="width:100%"></div>' +
+    '</div>' +
+    '<div class="row noprint" style="margin-top:12px">' +
+    '<button class="btn2" id="btnSavePay" onclick="savePaiement(false)" style="flex:1;padding:13px">Enregistrer en brouillon</button>' +
+    '<button class="btnG" id="btnSaveValPay" onclick="savePaiement(true)" style="flex:1;padding:13px">Enregistrer + Valider</button>' +
+    '</div>' +
+    '<h3 style="margin-top:26px">Paiements enregistrés</h3><div id="paiementsList"></div>';
+  updatePaiementsList();
+}
+function filteredPaiements(){
+  const ex=$('fExercice').value, q=searchText();
+  return rows('compta_paiements').filter(p=>{
+    if(ex && String(p.exercice_id)!==ex) return false;
+    if(!inPeriod(p.date_paiement)) return false;
+    if(q){
+      const allocs=rows('compta_paiement_allocations').filter(a=>String(a.paiement_id)===String(p.id));
+      const docsTxt=allocs.map(a=>{const d=byId('compta_documents',a.document_id);return d?(d.numero||'')+' '+(d.tiers_nom_snapshot||''):'';}).join(' ');
+      const hay=[p.numero,p.sens,p.statut,p.mode_paiement,p.reference,p.statut_instrument,tiersLabel(p.tiers_id),compteFinLabel(p.compte_financier_id),docsTxt].join(' ').toLowerCase();
+      if(!hay.includes(q)) return false;
+    }
+    return true;
+  }).sort((a,b)=>String(b.date_paiement).localeCompare(String(a.date_paiement)));
+}
+function updatePaiementsList(){
+  if(!$('paiementsList')) return;
+  const list=filteredPaiements();
+  $('paiementsList').innerHTML=list.length ? list.map(p=>{
+    const allocs=rows('compta_paiement_allocations').filter(a=>String(a.paiement_id)===String(p.id));
+    const allocTxt=allocs.map(a=>{
+      const d=byId('compta_documents',a.document_id);
+      return (d?esc(d.numero||docTypeLabel(d.type_document)):'Document')+' : '+fmt(a.montant_alloue);
+    }).join(' • ');
+    const brouillon=String(p.statut||'brouillon')==='brouillon';
+    return '<div class="card" style="background:#f8fafc;margin:0 0 10px">'+
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'+
+      '<b>'+dfr(p.date_paiement)+' • '+esc(sensLabel(p.sens))+' • '+esc(modeLabel(p.mode_paiement))+'</b>'+
+      '<span class="badge">'+esc(p.statut||'')+'</span></div>'+
+      '<div style="margin-top:5px"><b>'+esc(tiersLabel(p.tiers_id))+'</b> • <b>'+fmt(p.montant)+'</b></div>'+
+      '<div class="small">'+(p.numero?'Numéro : '+esc(p.numero)+' • ':'')+
+      esc(compteFinLabel(p.compte_financier_id))+
+      (p.reference?' • Référence : '+esc(p.reference):'')+
+      (p.statut_instrument?' • Instrument : '+esc(p.statut_instrument):'')+
+      (p.date_echeance?' • Échéance : '+dfr(p.date_echeance):'')+'</div>'+
+      (allocTxt?'<div class="small">Allocation : '+allocTxt+'</div>':'<div class="small">Sans allocation document</div>')+
+      (brouillon?'<div class="row noprint"><button class="btnG" onclick="validatePaiement(\''+esc(p.id)+'\',this)">Valider</button>'+
+      '<button class="btnR" onclick="deletePaiement(\''+esc(p.id)+'\')">Supprimer</button></div>':'')+
+      '</div>';
+  }).join('') : '<p class="muted">Aucun paiement</p>';
+}
+async function savePaiement(validateAfter){
+  const btn=$(validateAfter?'btnSaveValPay':'btnSavePay');
+  const doc=byId('compta_documents',$('pDocument').value);
+  const montant=Math.round(num($('pMontant').value)*100)/100;
+  const err=
+    !$('pExercice').value ? 'Choisissez un exercice.' :
+    !$('pDate').value ? 'Entrez la date du paiement.' :
+    !$('pTiers').value ? 'Choisissez un tiers.' :
+    !$('pCompteFin').value ? 'Choisissez un compte financier (banque / caisse).' :
+    montant<=0 ? 'Montant invalide.' :
+    (doc && String(doc.tiers_id)!==$('pTiers').value) ? 'Le tiers ne correspond pas au document.' :
+    (doc && docSens(doc)!==$('pSens').value) ? 'Le sens ne correspond pas au document.' :
+    (doc && montant>docReste(doc)+0.01) ? 'Montant supérieur au reste du document : '+fmt(docReste(doc)) : '';
+  if(err){ msg('payMsg',err,'err'); return; }
+  if(validateAfter && !confirm('Enregistrer et valider ce paiement ? L\'écriture comptable sera générée.')) return;
+  btn.disabled=true; btn.textContent='Enregistrement...';
+  let created=null;
+  try{
+    const mode=$('pMode').value;
+    const statutInstrument=(mode==='cheque' || mode==='effet')
+      ? ($('pSens').value==='encaissement' ? 'recu' : 'emis') : null;
+    const res=await apiWrite('POST','compta_paiements',{
+      exercice_id:$('pExercice').value,
+      sens:$('pSens').value,
+      date_paiement:$('pDate').value,
+      date_echeance:$('pEcheance').value || null,
+      tiers_id:$('pTiers').value,
+      compte_financier_id:$('pCompteFin').value,
+      mode_paiement:mode,
+      statut_instrument:statutInstrument,
+      montant:montant,
+      reference:$('pRef').value.trim() || null,
+      banque_tiers:$('pBanqueTiers').value.trim() || null,
+      notes:$('pNotes').value.trim() || null,
+      cree_par:(SESSION && SESSION.email) || 'Admin'
+    });
+    created=Array.isArray(res)?res[0]:res;
+    if(!created || !created.id) throw new Error('Paiement créé sans id retourné.');
+    if(doc){
+      try{
+        await apiWrite('POST','compta_paiement_allocations',{
+          paiement_id:created.id, document_id:doc.id, montant_alloue:montant
+        });
+      }catch(e2){
+        try{ await apiWrite('DELETE','compta_paiements',null,'id=eq.'+encodeURIComponent(created.id)); }catch(_){}
+        throw e2;
+      }
+    }
+    if(validateAfter){
+      await apiWrite('POST','rpc/compta_valider_paiement',{
+        p_paiement_id:created.id,
+        p_utilisateur:(SESSION && SESSION.email) || 'Admin'
+      });
+    }
+    PAY_DOC_ID='';
+    await loadAll();
+    showTab('paiements', document.querySelector('nav button[data-tab="paiements"]'));
+    const p=byId('compta_paiements',created.id);
+    msg('appMsg',(validateAfter?'Paiement validé':'Paiement enregistré en brouillon')+
+      (p && p.numero?' : '+p.numero:'')+' • '+fmt(montant)+
+      (validateAfter?'. Vérifiez le Journal et le Reste du document.':'. Cliquez Valider pour générer l\'écriture.'),'ok');
+  }catch(e){
+    if(created && created.id && validateAfter){
+      PAY_DOC_ID='';
+      await loadAll();
+      showTab('paiements', document.querySelector('nav button[data-tab="paiements"]'));
+      msg('appMsg','Paiement enregistré en brouillon, mais validation refusée : '+e.message,'err');
+    }else{
+      msg('payMsg',e.message,'err');
+      btn.disabled=false;
+      btn.textContent=validateAfter?'Enregistrer + Valider':'Enregistrer en brouillon';
+    }
+  }
+}
+async function validatePaiement(id, btn){
+  if(!confirm('Valider ce paiement ? L\'écriture comptable sera générée.')) return;
+  if(btn){ btn.disabled=true; btn.textContent='Validation...'; }
+  try{
+    await apiWrite('POST','rpc/compta_valider_paiement',{
+      p_paiement_id:id,
+      p_utilisateur:(SESSION && SESSION.email) || 'Admin'
+    });
+    PAY_DOC_ID='';
+    await loadAll();
+    showTab('paiements', document.querySelector('nav button[data-tab="paiements"]'));
+    const p=byId('compta_paiements',id);
+    msg('appMsg','Paiement validé'+(p && p.numero?' : '+p.numero:'')+'. Vérifiez le Journal et le Reste du document.','ok');
+  }catch(e){
+    msg('appMsg',e.message,'err');
+    if(btn){ btn.disabled=false; btn.textContent='Valider'; }
+  }
+}
+async function deletePaiement(id){
+  if(!confirm('Supprimer ce paiement brouillon et son allocation ?')) return;
+  try{
+    await apiWrite('DELETE','compta_paiement_allocations',null,'paiement_id=eq.'+encodeURIComponent(id));
+    await apiWrite('DELETE','compta_paiements',null,'id=eq.'+encodeURIComponent(id));
+    await loadAll();
+    showTab('paiements', document.querySelector('nav button[data-tab="paiements"]'));
+    msg('appMsg','Paiement supprimé.','ok');
+  }catch(e){ msg('appMsg',e.message,'err'); }
 }
 
 async function apiWrite(method, table, body, query){
@@ -1099,7 +1354,7 @@ async function deleteCompte(id){
 function renderAll(){
   if(!SESSION) return;
   renderCards(); renderDashboard(); renderJournal(); renderGrandLivre();
-  renderBalance(); renderPlan(); renderTiers(); renderDeclarations(); updateDocumentsList();
+  renderBalance(); renderPlan(); renderTiers(); renderDeclarations(); updateDocumentsList(); updatePaiementsList();
 }
 window.addEventListener('load', async ()=>{
   $('sbUrl').value = localStorage.getItem('compta_officiel_sb_url') || '';
