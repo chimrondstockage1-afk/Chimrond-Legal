@@ -590,8 +590,11 @@ function renderJournal(){
       const libelle = l.libelle || e.libelle || '';
       const echeance = l.date_echeance || e.date_echeance
         || (docs[0] && docs[0].date_echeance) || (pay && pay.date_echeance) || '';
-      const pointage = l.pointage || l.lettrage || l.code_lettrage || l.lettre_lettrage
+      const savedPointage = l.pointage || l.lettrage || l.code_lettrage || l.lettre_lettrage
         || (l.pointe ? '✓' : '') || e.pointage || '';
+      const lettrageProposal = lettrageMap[String(l.id)] || null;
+      const pointage = savedPointage || (lettrageProposal ? lettrageProposal.code : '');
+      const pointageTitle = savedPointage ? '' : (lettrageProposal ? lettrageProposal.title : '');
       const statut = String(e.statut || '');
       const journalSource = String(e.journal_id) !== String(JOURNAL_ID)
         ? byId('compta_journaux', e.journal_id) : null;
@@ -754,6 +757,165 @@ function soldeDC(v){
   if(Math.abs(v) < 0.005) return '0,00';
   return fmt(Math.abs(v)) + (v > 0 ? ' D' : ' C');
 }
+function lettrageCodeFromIndex(index){
+  let n = index + 1;
+  let code = '';
+  while(n > 0){
+    n--;
+    code = String.fromCharCode(65 + (n % 26)) + code;
+    n = Math.floor(n / 26);
+  }
+  return code;
+}
+function ecritureGrandLivreOrder(e){
+  const j = byId('compta_journaux', e.journal_id);
+  if(journalKind(j) === 'nouveaux') return -1;
+  if(e.document_id) return 0;
+  if(e.paiement_id) return 2;
+  return 1;
+}
+function isLettrageLine(l){
+  const code = compteCodeOf(l.compte_id);
+  return code.length >= 8 && (code.startsWith('3421') || code.startsWith('4411'));
+}
+/* Proposition de lettrage, sans écriture en base :
+   1) priorité aux allocations réelles paiement -> document ;
+   2) un groupe est total si somme Débit - somme Crédit = 0 ;
+   3) sinon, groupe lié mais partiel : lettre minuscule ;
+   4) sans allocation, proposition prudente par montant exact opposé,
+      dans le même compte détaillé et pour le même tiers, marquée ?. */
+function lettrageProposals(exerciceId){
+  const ecritures = {};
+  rows('compta_ecritures').forEach(e=>{
+    if(!ecritureEstValidee(e)) return;
+    if(exerciceId && String(e.exercice_id) !== String(exerciceId)) return;
+    ecritures[String(e.id)] = e;
+  });
+  const lines = rows('compta_ecriture_lignes')
+    .filter(l=>ecritures[String(l.ecriture_id)] && isLettrageLine(l));
+  const docLines = {}, payLines = {};
+  lines.forEach(l=>{
+    const e = ecritures[String(l.ecriture_id)];
+    if(e.document_id){
+      const key = String(e.document_id);
+      if(!docLines[key]) docLines[key] = [];
+      docLines[key].push(l);
+    }
+    if(e.paiement_id){
+      const key = String(e.paiement_id);
+      if(!payLines[key]) payLines[key] = [];
+      payLines[key].push(l);
+    }
+  });
+
+  const allocations = rows('compta_paiement_allocations').filter(a=>{
+    const doc = byId('compta_documents', a.document_id);
+    const pay = byId('compta_paiements', a.paiement_id);
+    return doc && pay && String(doc.statut) === 'valide' && String(pay.statut) === 'valide'
+      && num(a.montant_alloue) > 0
+      && docLines[String(a.document_id)] && payLines[String(a.paiement_id)];
+  });
+
+  const graph = {};
+  const addEdge = (a,b)=>{
+    if(!graph[a]) graph[a] = new Set();
+    if(!graph[b]) graph[b] = new Set();
+    graph[a].add(b); graph[b].add(a);
+  };
+  allocations.forEach(a=>addEdge('D:'+a.document_id, 'P:'+a.paiement_id));
+
+  const proposals = {};
+  const counters = {};
+  const nextCode = compteId=>{
+    const key = String(compteId);
+    const index = counters[key] || 0;
+    counters[key] = index + 1;
+    return lettrageCodeFromIndex(index);
+  };
+  const lineDate = l=>String(ecritures[String(l.ecriture_id)].date_ecriture || '');
+  const components = [];
+  const visited = new Set();
+  Object.keys(graph).forEach(start=>{
+    if(visited.has(start)) return;
+    const stack = [start], nodes = [];
+    visited.add(start);
+    while(stack.length){
+      const node = stack.pop();
+      nodes.push(node);
+      graph[node].forEach(next=>{
+        if(!visited.has(next)){ visited.add(next); stack.push(next); }
+      });
+    }
+    const compLines = [];
+    const seenLines = new Set();
+    nodes.forEach(node=>{
+      const id = node.slice(2);
+      const source = node.startsWith('D:') ? docLines[id] : payLines[id];
+      (source || []).forEach(l=>{
+        if(!seenLines.has(String(l.id))){
+          seenLines.add(String(l.id));
+          compLines.push(l);
+        }
+      });
+    });
+    if(compLines.length) components.push(compLines);
+  });
+  components.sort((a,b)=>{
+    const da = a.map(lineDate).sort()[0] || '';
+    const db = b.map(lineDate).sort()[0] || '';
+    return da.localeCompare(db);
+  });
+  components.forEach(compLines=>{
+    const compteIds = [...new Set(compLines.map(l=>String(l.compte_id)))];
+    if(compteIds.length !== 1) return;
+    const net = Math.round(compLines.reduce((s,l)=>s+num(l.debit)-num(l.credit),0)*100)/100;
+    const base = nextCode(compteIds[0]);
+    const total = Math.abs(net) < 0.005;
+    const code = total ? base : base.toLowerCase();
+    compLines.forEach(l=>{
+      proposals[String(l.id)] = {
+        code:code,
+        title: total
+          ? 'Lettrage total proposé depuis l’allocation paiement/document : Débit = Crédit'
+          : 'Lettrage partiel proposé depuis l’allocation paiement/document : reste ' + soldeDC(net)
+      };
+    });
+  });
+
+  /* Repli sans allocation : même compte détaillé, même tiers, montant exact opposé. */
+  const candidates = lines.filter(l=>!proposals[String(l.id)]
+    && ((num(l.debit) > 0) !== (num(l.credit) > 0)))
+    .sort((a,b)=>{
+      const ea = ecritures[String(a.ecriture_id)], eb = ecritures[String(b.ecriture_id)];
+      return String(ea.date_ecriture).localeCompare(String(eb.date_ecriture))
+        || ecritureGrandLivreOrder(ea)-ecritureGrandLivreOrder(eb)
+        || num(ea.numero_sequence)-num(eb.numero_sequence);
+    });
+  const used = new Set();
+  candidates.forEach(l=>{
+    if(used.has(String(l.id))) return;
+    const amount = Math.round((num(l.debit) || num(l.credit))*100)/100;
+    const opposite = candidates.find(other=>{
+      if(used.has(String(other.id)) || String(other.id) === String(l.id)) return false;
+      if(String(other.compte_id) !== String(l.compte_id)) return false;
+      if(String(other.tiers_id || '') !== String(l.tiers_id || '')) return false;
+      const otherAmount = Math.round((num(other.debit) || num(other.credit))*100)/100;
+      return otherAmount === amount
+        && ((num(l.debit) > 0 && num(other.credit) > 0)
+          || (num(l.credit) > 0 && num(other.debit) > 0));
+    });
+    if(!opposite) return;
+    used.add(String(l.id)); used.add(String(opposite.id));
+    const code = nextCode(l.compte_id) + ' ?';
+    [l,opposite].forEach(line=>{
+      proposals[String(line.id)] = {
+        code:code,
+        title:'Proposition par montant exact opposé, sans allocation paiement/document à confirmer'
+      };
+    });
+  });
+  return proposals;
+}
 function renderGrandLivre(){
   let mode = window.__GL_MODE || '';
   if(!mode){
@@ -769,6 +931,7 @@ function renderGrandLivre(){
   selected = String(selected || '');
   const glSearch = String(window.__GL_SEARCH || '');
   const q = glSearch.trim().toLowerCase();
+  const lettrageMap = lettrageProposals($('fExercice').value);
 
   /* Grand Livre de période :
      - Ouverture : solde net avant la Date début, dans l'exercice choisi
@@ -881,7 +1044,9 @@ function renderGrandLivre(){
       (mode==='detail8'
         ? 'Chaque compte du Plan est séparé en <b>8 chiffres</b> : 34210001, 44110001, 51410001.'
         : 'Les comptes détaillés sont regroupés par <b>compte général sur 4 chiffres</b> : 34210001 + 34210002 → <b>3421</b>.') +
-      ' '+periode+' Le solde progressif est affiché en <b>D</b> ou <b>C</b>.</p>' +
+      ' '+periode+' Le solde progressif est affiché en <b>D</b> ou <b>C</b>. ' +
+      'Lettrage proposé : <b>majuscule</b> = groupe équilibré Débit = Crédit, ' +
+      '<b>minuscule</b> = partiel, <b>?</b> = montant exact sans allocation à confirmer.</p>' +
     (searchText() ? '<div class="warn">La <b>Recherche globale</b> du haut est ignorée dans le Grand Livre. Utilisez la <b>Recherche compte</b> ci-dessus.</div>' : '');
 
   if(!shownGroups.length){
@@ -892,6 +1057,7 @@ function renderGrandLivre(){
     const glines = g.lines.slice().sort((a,b)=>{
       const ea=ecs[String(a.ecriture_id)].e, eb=ecs[String(b.ecriture_id)].e;
       return String(ea.date_ecriture).localeCompare(String(eb.date_ecriture))
+        || ecritureGrandLivreOrder(ea)-ecritureGrandLivreOrder(eb)
         || num(ea.numero_sequence)-num(eb.numero_sequence)
         || String(ea.numero || '').localeCompare(String(eb.numero || ''))
         || num(a.ordre)-num(b.ordre);
@@ -934,7 +1100,7 @@ function renderGrandLivre(){
         '<td>'+esc(tiersLabel(l.tiers_id))+'</td>' +
         '<td class="libelle">'+esc(l.libelle || e.libelle || '')+'</td>' +
         '<td>'+(echeance ? dfr(echeance) : '')+'</td>' +
-        '<td>'+esc(pointage)+'</td>' +
+        '<td title="'+esc(pointageTitle)+'"><b>'+esc(pointage)+'</b></td>' +
         '<td class="num">'+(num(l.debit)?fmt(l.debit):'')+'</td>' +
         '<td class="num">'+(num(l.credit)?fmt(l.credit):'')+'</td>' +
         '<td class="num"><b>'+soldeDC(solde)+'</b></td></tr>');
@@ -950,7 +1116,7 @@ function renderGrandLivre(){
       '<div class="tableWrap"><table class="glTable"><thead><tr>' +
       '<th>Date</th><th>Journal</th><th>N° pièce</th><th>Référence pièce</th>' +
       (mode==='groupe4' ? '<th>Compte détaillé</th>' : '') +
-      '<th>Tiers</th><th>Libellé</th><th>Échéance</th><th>Point. / Lettrage</th>' +
+      '<th>Tiers</th><th>Libellé</th><th>Échéance</th><th>Lettrage proposé</th>' +
       '<th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th>' +
       '</tr></thead><tbody>' +
       (body.join('') || '<tr><td colspan="'+(colspan+3)+'" class="muted">Aucune ligne dans la période choisie.</td></tr>') +
