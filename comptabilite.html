@@ -78,6 +78,7 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
 @media print{header,nav,#syncBar,.noprint{display:none!important}main{padding:0}.card{box-shadow:none;border:1px solid #ddd}.tableWrap{overflow:visible}}
 .printOnly{display:none}
 .glTable{min-width:1220px}.glTable td.libelle{min-width:220px;white-space:normal}
+.lettrageTable{min-width:1360px}.btnSmall{padding:5px 9px;font-size:12px}.lettrageBadge{background:#dcfce7;color:#166534;font-size:13px}
 @media print{.glTable{min-width:0;font-size:9px}.glTable td.libelle{min-width:150px}}
 @media print{.printOnly{display:block}.screenOnly{display:none!important}.balancePrint table{min-width:0;font-size:10px}}
 </style>
@@ -123,6 +124,7 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
       <button data-tab="paiements" onclick="showTab('paiements',this)">Paiements</button>
       <button data-tab="journal" onclick="showTab('journal',this)">Journal</button>
       <button data-tab="grandlivre" onclick="showTab('grandlivre',this)">Grand Livre</button>
+      <button data-tab="lettrage" onclick="showTab('lettrage',this)">Lettrage</button>
       <button data-tab="balance" onclick="showTab('balance',this)">Balance</button>
       <button data-tab="plan" onclick="showTab('plan',this)">Plan Comptable</button>
       <button data-tab="tiers" onclick="showTab('tiers',this)">Tiers</button>
@@ -146,6 +148,7 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
     <section id="tab-paiements" class="tab card hidden"></section>
     <section id="tab-journal" class="tab card hidden"></section>
     <section id="tab-grandlivre" class="tab card hidden"></section>
+    <section id="tab-lettrage" class="tab card hidden"></section>
     <section id="tab-balance" class="tab card hidden"></section>
     <section id="tab-plan" class="tab card hidden"></section>
     <section id="tab-tiers" class="tab card hidden"></section>
@@ -793,7 +796,7 @@ function lettrageProposals(exerciceId){
     ecritures[String(e.id)] = e;
   });
   const lines = rows('compta_ecriture_lignes')
-    .filter(l=>ecritures[String(l.ecriture_id)] && isLettrageLine(l));
+    .filter(l=>ecritures[String(l.ecriture_id)] && isLettrageLine(l) && !savedLettrageCode(l));
   const docLines = {}, payLines = {};
   lines.forEach(l=>{
     const e = ecritures[String(l.ecriture_id)];
@@ -827,6 +830,14 @@ function lettrageProposals(exerciceId){
 
   const proposals = {};
   const counters = {};
+  rows('compta_ecriture_lignes').forEach(l=>{
+    if(!ecritures[String(l.ecriture_id)] || !isLettrageLine(l)) return;
+    const savedIndex = lettrageIndexFromCode(savedLettrageCode(l));
+    if(savedIndex >= 0){
+      const key = String(l.compte_id);
+      counters[key] = Math.max(counters[key] || 0, savedIndex+1);
+    }
+  });
   const nextCode = compteId=>{
     const key = String(compteId);
     const index = counters[key] || 0;
@@ -917,6 +928,325 @@ function lettrageProposals(exerciceId){
   });
   return proposals;
 }
+function savedLettrageCode(l){
+  return String((l && (l.lettrage || l.code_lettrage || l.lettre_lettrage)) || '').trim();
+}
+function lettrageIndexFromCode(code){
+  const c = String(code || '').trim().toUpperCase();
+  if(!/^[A-Z]+$/.test(c)) return -1;
+  let n = 0;
+  for(let i=0;i<c.length;i++) n = n*26 + (c.charCodeAt(i)-64);
+  return n-1;
+}
+function nextSavedLettrageCode(compteId, exerciceId, partial){
+  const ecritures = {};
+  rows('compta_ecritures').forEach(e=>{
+    if(!ecritureEstValidee(e)) return;
+    if(exerciceId && String(e.exercice_id) !== String(exerciceId)) return;
+    ecritures[String(e.id)] = e;
+  });
+  let maxIndex = -1;
+  rows('compta_ecriture_lignes').forEach(l=>{
+    if(!ecritures[String(l.ecriture_id)]) return;
+    if(String(l.compte_id) !== String(compteId)) return;
+    maxIndex = Math.max(maxIndex, lettrageIndexFromCode(savedLettrageCode(l)));
+  });
+  const code = lettrageCodeFromIndex(maxIndex+1);
+  return partial ? code.toLowerCase() : code;
+}
+function setLettrageCompte(value){
+  window.__LETTRAGE_COMPTE = value;
+  window.__LETTRAGE_SELECTED = [];
+  try{ localStorage.setItem('compta_lettrage_compte', value); }catch(e){}
+  renderLettrage();
+}
+function setLettrageFilter(value){
+  window.__LETTRAGE_FILTER = value;
+  try{ localStorage.setItem('compta_lettrage_filter', value); }catch(e){}
+  renderLettrage();
+}
+function setLettrageSearch(inp){
+  window.__LETTRAGE_SEARCH = inp.value;
+  const pos = inp.selectionStart;
+  renderLettrage();
+  const el = $('lettrageSearch');
+  if(el){ el.focus(); try{ el.setSelectionRange(pos,pos); }catch(e){} }
+}
+function toggleLettrageSelection(id, checked){
+  const selected = new Set((window.__LETTRAGE_SELECTED || []).map(String));
+  if(checked) selected.add(String(id)); else selected.delete(String(id));
+  window.__LETTRAGE_SELECTED = [...selected];
+  renderLettrage();
+}
+function clearLettrageSelection(){
+  window.__LETTRAGE_SELECTED = [];
+  renderLettrage();
+}
+async function patchLettrageLines(lines, code){
+  for(const l of lines){
+    await apiWrite('PATCH','compta_ecriture_lignes',
+      {lettrage: code || null, lettrage_le: code ? new Date().toISOString() : null},
+      'id=eq.'+encodeURIComponent(l.id));
+  }
+}
+function lettrageError(e){
+  const m = String((e && e.message) || e || '');
+  if(/lettrage|schema cache|column/i.test(m)){
+    return m + ' — Exécutez d’abord le SQL lettrage_ajouter_colonnes.sql dans Supabase.';
+  }
+  return m;
+}
+async function lettrerSelection(){
+  const ids = new Set((window.__LETTRAGE_SELECTED || []).map(String));
+  const lines = rows('compta_ecriture_lignes')
+    .filter(l=>ids.has(String(l.id)) && !savedLettrageCode(l));
+  if(!lines.length){ msg('appMsg','Sélectionnez au moins une ligne non lettrée.','warn'); return; }
+  const compteIds = [...new Set(lines.map(l=>String(l.compte_id)))];
+  const tiersIds = [...new Set(lines.map(l=>String(l.tiers_id || '')))];
+  if(compteIds.length !== 1 || tiersIds.length !== 1){
+    msg('appMsg','Le lettrage doit regrouper des lignes du même compte détaillé et du même tiers.','warn');
+    return;
+  }
+  const net = Math.round(lines.reduce((s,l)=>s+num(l.debit)-num(l.credit),0)*100)/100;
+  const partial = Math.abs(net) >= 0.005;
+  const code = nextSavedLettrageCode(compteIds[0], $('fExercice').value, partial);
+  const texte = partial
+    ? 'Solde de sélection non nul : '+soldeDC(net)+'. Lettrer en partiel avec le code « '+code+' » ?'
+    : 'Lettrer '+lines.length+' ligne(s) équilibrée(s) avec le code « '+code+' » ?';
+  if(!confirm(texte)) return;
+  try{
+    await patchLettrageLines(lines, code);
+    window.__LETTRAGE_SELECTED = [];
+    await loadAll();
+    showTab('lettrage', document.querySelector('nav button[data-tab="lettrage"]'));
+    msg('appMsg','Lettrage '+code+' enregistré sur '+lines.length+' ligne(s).','ok');
+  }catch(e){ msg('appMsg',lettrageError(e),'err'); }
+}
+async function validateLettrageProposal(lineId){
+  const ex = $('fExercice').value;
+  const proposalMap = lettrageProposals(ex);
+  const first = byId('compta_ecriture_lignes', lineId);
+  const proposal = first ? proposalMap[String(first.id)] : null;
+  if(!first || !proposal){ msg('appMsg','Proposition introuvable. Actualisez la page.','warn'); return; }
+  const lines = rows('compta_ecriture_lignes').filter(l=>{
+    const p = proposalMap[String(l.id)];
+    return p && p.code === proposal.code
+      && String(l.compte_id) === String(first.compte_id)
+      && !savedLettrageCode(l);
+  });
+  if(!lines.length) return;
+  const net = Math.round(lines.reduce((s,l)=>s+num(l.debit)-num(l.credit),0)*100)/100;
+  const partial = Math.abs(net) >= 0.005;
+  let code = String(proposal.code).replace('?','').trim();
+  code = partial ? code.toLowerCase() : code.toUpperCase();
+  if(!confirm('Valider le lettrage « '+code+' » sur '+lines.length+' ligne(s) ?'
+    + (partial ? '\nSolde restant : '+soldeDC(net) : ''))) return;
+  try{
+    await patchLettrageLines(lines, code);
+    window.__LETTRAGE_SELECTED = (window.__LETTRAGE_SELECTED || [])
+      .filter(id=>!lines.some(l=>String(l.id)===String(id)));
+    await loadAll();
+    showTab('lettrage', document.querySelector('nav button[data-tab="lettrage"]'));
+    msg('appMsg','Lettrage '+code+' validé et enregistré.','ok');
+  }catch(e){ msg('appMsg',lettrageError(e),'err'); }
+}
+async function delettrerGroupe(lineId){
+  const ex = $('fExercice').value;
+  const first = byId('compta_ecriture_lignes', lineId);
+  const code = first ? savedLettrageCode(first) : '';
+  if(!first || !code) return;
+  const ecritures = {};
+  rows('compta_ecritures').forEach(e=>{
+    if(ecritureEstValidee(e) && (!ex || String(e.exercice_id)===String(ex))){
+      ecritures[String(e.id)] = e;
+    }
+  });
+  const lines = rows('compta_ecriture_lignes').filter(l=>
+    ecritures[String(l.ecriture_id)]
+    && String(l.compte_id) === String(first.compte_id)
+    && String(l.tiers_id || '') === String(first.tiers_id || '')
+    && savedLettrageCode(l) === code);
+  if(!confirm('Délettrer le groupe « '+code+' » ('+lines.length+' ligne(s)) ?')) return;
+  try{
+    await patchLettrageLines(lines, null);
+    await loadAll();
+    showTab('lettrage', document.querySelector('nav button[data-tab="lettrage"]'));
+    msg('appMsg','Lettrage '+code+' supprimé du groupe.','ok');
+  }catch(e){ msg('appMsg',lettrageError(e),'err'); }
+}
+function renderLettrage(){
+  const ex = $('fExercice').value;
+  const exObj = ex ? byId('compta_exercices', ex) : null;
+  let compte4Sel = window.__LETTRAGE_COMPTE;
+  if(compte4Sel === undefined){
+    try{ compte4Sel = localStorage.getItem('compta_lettrage_compte') || '3421'; }
+    catch(e){ compte4Sel = '3421'; }
+  }
+  compte4Sel = String(compte4Sel || '3421');
+  let filter = window.__LETTRAGE_FILTER;
+  if(filter === undefined){
+    try{ filter = localStorage.getItem('compta_lettrage_filter') || 'toutes'; }
+    catch(e){ filter = 'toutes'; }
+  }
+  if(!['toutes','lettrees','non'].includes(filter)) filter = 'toutes';
+  window.__LETTRAGE_COMPTE = compte4Sel;
+  window.__LETTRAGE_FILTER = filter;
+  const search = String(window.__LETTRAGE_SEARCH || '');
+  const q = search.trim().toLowerCase();
+  const selectedIds = new Set((window.__LETTRAGE_SELECTED || []).map(String));
+
+  const optionsMap = {};
+  rows('compta_comptes').forEach(c=>{
+    const c4 = code4(c.code);
+    if(c4 && !optionsMap[c4]){
+      const general = compteGeneral4(c.code);
+      optionsMap[c4] = {code:c4, libelle:general.libelle || ''};
+    }
+  });
+  if(!optionsMap[compte4Sel]){
+    optionsMap[compte4Sel] = {code:compte4Sel, libelle:compteGeneral4(compte4Sel).libelle || ''};
+  }
+  const options = Object.values(optionsMap)
+    .sort((a,b)=>String(a.code).localeCompare(String(b.code)));
+
+  const ecritures = {};
+  rows('compta_ecritures').forEach(e=>{
+    if(!ecritureEstValidee(e)) return;
+    if(ex && String(e.exercice_id) !== String(ex)) return;
+    ecritures[String(e.id)] = e;
+  });
+  const proposalMap = lettrageProposals(ex);
+  const allLines = rows('compta_ecriture_lignes')
+    .filter(l=>ecritures[String(l.ecriture_id)]
+      && code4(compteCodeOf(l.compte_id)) === compte4Sel)
+    .sort((a,b)=>{
+      const ea = ecritures[String(a.ecriture_id)], eb = ecritures[String(b.ecriture_id)];
+      return String(ea.date_ecriture).localeCompare(String(eb.date_ecriture))
+        || ecritureGrandLivreOrder(ea)-ecritureGrandLivreOrder(eb)
+        || num(ea.numero_sequence)-num(eb.numero_sequence)
+        || String(ea.numero || '').localeCompare(String(eb.numero || ''))
+        || num(a.ordre)-num(b.ordre);
+    });
+
+  let td=0, tc=0, nbLettrees=0, netLettrees=0, nbNon=0, netNon=0;
+  allLines.forEach(l=>{
+    td += num(l.debit); tc += num(l.credit);
+    if(savedLettrageCode(l)){ nbLettrees++; netLettrees += num(l.debit)-num(l.credit); }
+    else { nbNon++; netNon += num(l.debit)-num(l.credit); }
+  });
+  const selectedLines = allLines.filter(l=>selectedIds.has(String(l.id)) && !savedLettrageCode(l));
+  const selDebit = selectedLines.reduce((s,l)=>s+num(l.debit),0);
+  const selCredit = selectedLines.reduce((s,l)=>s+num(l.credit),0);
+  const selNet = Math.round((selDebit-selCredit)*100)/100;
+
+  const shownLines = allLines.filter(l=>{
+    const saved = savedLettrageCode(l);
+    if(filter === 'lettrees' && !saved) return false;
+    if(filter === 'non' && saved) return false;
+    if(!q) return true;
+    const e = ecritures[String(l.ecriture_id)];
+    const docs = journalDocuments(e);
+    const hay = [compteCodeOf(l.compte_id), tiersLabel(l.tiers_id), l.libelle, e.libelle,
+      e.numero, e.reference_piece, l.reference_piece, saved,
+      docs.map(d=>d.numero).join(' ')].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+
+  const btnFilter = (value,label)=>'<button class="'+(filter===value?'btnG':'btn2')
+    +'" onclick="setLettrageFilter(\''+value+'\')">'+label+'</button>';
+  let html = '<h2>Lettrage — '+esc(compte4Sel)
+    + (optionsMap[compte4Sel].libelle ? ' '+esc(optionsMap[compte4Sel].libelle) : '')+'</h2>'
+    + '<p class="small">Exercice entier'
+    + (exObj ? ' <b>'+esc(exObj.annee)+'</b>' : '')
+    + ' : les dates début/fin du haut sont ignorées ici. '
+    + 'Une proposition ne devient <b>lettrée</b> qu’après validation par le comptable.</p>'
+    + '<div class="grid2 noprint">'
+    + '<div><label>Compte général (4 chiffres)</label>'
+    + '<select id="lettrageCompte" onchange="setLettrageCompte(this.value)">'
+    + options.map(o=>'<option value="'+esc(o.code)+'"'+(o.code===compte4Sel?' selected':'')+'>'
+      + esc(o.code+(o.libelle?' — '+o.libelle:''))+'</option>').join('')
+    + '</select></div>'
+    + '<div><label>Recherche tiers, facture, libellé...</label>'
+    + '<input id="lettrageSearch" style="width:100%" value="'+esc(search)
+    + '" placeholder="Client, FAC-..., référence..." oninput="setLettrageSearch(this)"></div>'
+    + '</div>'
+    + '<div class="row noprint">'
+    + btnFilter('toutes','Toutes ('+allLines.length+')')
+    + btnFilter('lettrees','Écritures lettrées ('+nbLettrees+')')
+    + btnFilter('non','Écritures non lettrées ('+nbNon+')')
+    + '</div>'
+    + '<div class="journalSummary">'
+    + '<div><span>Totaux</span><b>'+fmt(td)+' / '+fmt(tc)+'</b></div>'
+    + '<div><span>Solde compte</span><b>'+soldeDC(td-tc)+'</b></div>'
+    + '<div><span>Lettrées</span><b>'+nbLettrees+' ligne(s) • '+soldeDC(netLettrees)+'</b></div>'
+    + '<div><span>Non lettrées</span><b>'+nbNon+' ligne(s) • '+soldeDC(netNon)+'</b></div>'
+    + '</div>'
+    + '<div class="'+(selectedLines.length?'warn':'ok')+' noprint">'
+    + '<b>Sélection :</b> '+selectedLines.length+' ligne(s) • Débit '+fmt(selDebit)
+    + ' • Crédit '+fmt(selCredit)+' • <b>Solde lettrage '+soldeDC(selNet)+'</b> '
+    + '<button class="btnG btnSmall" onclick="lettrerSelection()"'
+    + (selectedLines.length?'':' disabled')+'>Lettrer la sélection</button> '
+    + '<button class="btn2 btnSmall" onclick="clearLettrageSelection()"'
+    + (selectedLines.length?'':' disabled')+'>Effacer</button></div>';
+
+  let ftd=0, ftc=0;
+  const body = shownLines.map(l=>{
+    const e = ecritures[String(l.ecriture_id)];
+    const compte = byId('compta_comptes', l.compte_id);
+    const pay = e.paiement_id ? byId('compta_paiements', e.paiement_id) : null;
+    const docs = journalDocuments(e);
+    const docNums = docs.map(d=>d.numero).filter(Boolean).join(', ');
+    const reference = e.reference_piece || l.reference_piece || (pay && pay.reference) || '';
+    const nPiece = (e.numero_sequence !== null && e.numero_sequence !== undefined && e.numero_sequence !== '')
+      ? e.numero_sequence : (e.numero || '');
+    const echeance = l.date_echeance || e.date_echeance
+      || (docs[0] && docs[0].date_echeance) || (pay && pay.date_echeance) || '';
+    const saved = savedLettrageCode(l);
+    const proposal = proposalMap[String(l.id)] || null;
+    ftd += num(l.debit); ftc += num(l.credit);
+    return '<tr>'
+      + '<td class="noprint"><input type="checkbox" style="min-width:0;width:20px;height:20px"'
+      + (selectedIds.has(String(l.id))?' checked':'')
+      + (saved?' disabled title="Déjà lettrée"':'')
+      + ' onchange="toggleLettrageSelection(\''+esc(l.id)+'\',this.checked)"></td>'
+      + '<td>'+dfr(e.date_ecriture)+'</td>'
+      + '<td>'+esc(journalLabel(e.journal_id))+'</td>'
+      + '<td title="'+esc(e.numero || '')+'">'+esc(nPiece)+'</td>'
+      + '<td>'+esc(docNums)+'</td>'
+      + '<td>'+esc(reference)+'</td>'
+      + '<td><b>'+esc(compte ? code8(compte.code) : '')+'</b>'
+      + (compte && compte.libelle ? '<div class="small">'+esc(compte.libelle)+'</div>' : '')+'</td>'
+      + '<td>'+esc(tiersLabel(l.tiers_id))+'</td>'
+      + '<td class="libelle">'+esc(l.libelle || e.libelle || '')+'</td>'
+      + '<td>'+(echeance ? dfr(echeance) : '')+'</td>'
+      + '<td>'+(saved ? '<span class="badge lettrageBadge">'+esc(saved)+'</span>' : '<span class="muted">—</span>')+'</td>'
+      + '<td>'+(!saved && proposal
+          ? '<b title="'+esc(proposal.title)+'">'+esc(proposal.code)+'</b> '
+            + '<button class="btnG btnSmall noprint" onclick="validateLettrageProposal(\''
+            + esc(l.id)+'\')">Valider</button>'
+          : '')+'</td>'
+      + '<td class="num">'+(num(l.debit)?fmt(l.debit):'')+'</td>'
+      + '<td class="num">'+(num(l.credit)?fmt(l.credit):'')+'</td>'
+      + '<td class="noprint">'+(saved
+          ? '<button class="btn2 btnSmall" onclick="delettrerGroupe(\''+esc(l.id)+'\')">Délettrer</button>'
+          : '')+'</td>'
+      + '</tr>';
+  });
+
+  html += '<div class="tableWrap"><table class="glTable lettrageTable"><thead><tr>'
+    + '<th class="noprint">✓</th><th>Date</th><th>Journal</th><th>N° pièce</th>'
+    + '<th>N° facture</th><th>Référence pièce</th><th>Compte détaillé</th><th>Tiers</th>'
+    + '<th>Libellé</th><th>Échéance</th><th>Lettrage</th><th>Proposition</th>'
+    + '<th class="num">Débit</th><th class="num">Crédit</th><th class="noprint">Action</th>'
+    + '</tr></thead><tbody>'
+    + (body.join('') || '<tr><td colspan="15" class="muted">Aucune ligne avec ce filtre.</td></tr>')
+    + '</tbody><tfoot><tr><td colspan="12">Totaux affichés '+esc(compte4Sel)+'</td>'
+    + '<td class="num">'+fmt(ftd)+'</td><td class="num">'+fmt(ftc)+'</td>'
+    + '<td class="noprint"></td></tr></tfoot></table></div>';
+
+  $('tab-lettrage').innerHTML = html;
+}
+
 function renderGrandLivre(){
   let mode = window.__GL_MODE || '';
   if(!mode){
@@ -2897,7 +3227,7 @@ async function deleteCompte(id){
 }
 function renderAll(){
   if(!SESSION) return;
-  renderCards(); renderDashboard(); renderJournal(); renderGrandLivre();
+  renderCards(); renderDashboard(); renderJournal(); renderGrandLivre(); renderLettrage();
   renderBalance(); renderPlan(); renderTiers(); renderDeclarations(); updateDocumentsList(); updatePaiementsList();
 }
 window.addEventListener('load', async ()=>{
