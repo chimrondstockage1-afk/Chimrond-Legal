@@ -77,7 +77,7 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
 @media print{.bilanTable{min-width:0;font-size:10px}.bilanTable td.lib{min-width:140px}}
 @media print{header,nav,#syncBar,.noprint{display:none!important}main{padding:0}.card{box-shadow:none;border:1px solid #ddd}.tableWrap{overflow:visible}}
 .printOnly{display:none}
-.glTable{min-width:1120px}.glTable td.libelle{min-width:220px;white-space:normal}
+.glTable{min-width:1220px}.glTable td.libelle{min-width:220px;white-space:normal}
 @media print{.glTable{min-width:0;font-size:9px}.glTable td.libelle{min-width:150px}}
 @media print{.printOnly{display:block}.screenOnly{display:none!important}.balancePrint table{min-width:0;font-size:10px}}
 </style>
@@ -536,6 +536,7 @@ function renderJournal(){
   const exId = $('fExercice').value;
   const exObj = exId ? byId('compta_exercices', exId) : null;
   const q = searchText();
+  const lettrageMap = lettrageProposals(exId);
   const allEcs = rows('compta_ecritures').filter(e => !exId || String(e.exercice_id) === exId);
 
   let years = [];
@@ -1064,9 +1065,11 @@ function renderGrandLivre(){
     });
     let solde = Math.round(g.ouverture*100)/100;
     let td = 0, tc = 0;
+    let sansLettrage = Math.round(g.ouverture*100)/100;
+    let nbSansLettrage = 0;
     const body = [];
     if(debut || Math.abs(solde) >= 0.005){
-      body.push('<tr><td>'+(debut ? dfr(debut) : '')+'</td><td></td><td></td><td></td>' +
+      body.push('<tr><td>'+(debut ? dfr(debut) : '')+'</td><td></td><td></td><td></td><td></td>' +
         (mode==='groupe4' ? '<td></td>' : '') +
         '<td></td><td class="libelle"><b>Solde d’ouverture</b></td><td></td><td></td>' +
         '<td class="num">'+(solde>0?fmt(solde):'')+'</td>' +
@@ -1079,19 +1082,26 @@ function renderGrandLivre(){
       const pay = e.paiement_id ? byId('compta_paiements', e.paiement_id) : null;
       const docs = journalDocuments(e);
       const docNums = docs.map(d=>d.numero).filter(Boolean).join(', ');
-      const reference = e.reference_piece || l.reference_piece || (pay && pay.reference)
-        || (docNums ? 'Fac N° : ' + docNums : '');
+      const reference = e.reference_piece || l.reference_piece || (pay && pay.reference) || '';
       const nPiece = (e.numero_sequence !== null && e.numero_sequence !== undefined && e.numero_sequence !== '')
         ? e.numero_sequence : (e.numero || '');
       const echeance = l.date_echeance || e.date_echeance
         || (docs[0] && docs[0].date_echeance) || (pay && pay.date_echeance) || '';
-      const pointage = l.pointage || l.lettrage || l.code_lettrage || l.lettre_lettrage
+      const savedPointage = l.pointage || l.lettrage || l.code_lettrage || l.lettre_lettrage
         || (l.pointe ? '✓' : '') || e.pointage || '';
+      const lettrageProposal = lettrageMap[String(l.id)] || null;
+      const pointage = savedPointage || (lettrageProposal ? lettrageProposal.code : '');
+      const pointageTitle = savedPointage ? '' : (lettrageProposal ? lettrageProposal.title : '');
+      if(!pointage){
+        sansLettrage = Math.round((sansLettrage + num(l.debit) - num(l.credit))*100)/100;
+        nbSansLettrage++;
+      }
       solde = Math.round((solde + num(l.debit) - num(l.credit))*100)/100;
       td += num(l.debit); tc += num(l.credit);
       body.push('<tr><td>'+dfr(e.date_ecriture)+'</td>' +
         '<td>'+esc(journalLabel(e.journal_id))+'</td>' +
         '<td title="'+esc(e.numero || '')+'">'+esc(nPiece)+'</td>' +
+        '<td>'+esc(docNums)+'</td>' +
         '<td>'+esc(reference)+'</td>' +
         (mode==='groupe4'
           ? '<td><b>'+esc(compte ? code8(compte.code) : '')+'</b>' +
@@ -1107,14 +1117,15 @@ function renderGrandLivre(){
     });
 
     const details = [...g.details].sort();
-    const colspan = mode==='groupe4' ? 9 : 8;
+    const colspan = mode==='groupe4' ? 10 : 9;
     html += '<h3 style="margin-top:22px">'+esc(g.code)+(g.libelle ? ' — '+esc(g.libelle) : '')+'</h3>' +
-      '<p class="small">Ouverture : <b>'+soldeDC(g.ouverture)+'</b> • Mouvements : <b>'+fmt(td)+' / '+fmt(tc)+
-      '</b> • Solde final : <b>'+soldeDC(solde)+'</b>' +
+      '<p class="small">Ouverture : <b>'+soldeDC(g.ouverture)+'</b> • Totaux : <b>'+fmt(td)+' / '+fmt(tc)+
+      '</b> • Solde compte : <b>'+soldeDC(solde)+'</b> • Sans lettrage affiché : <b>'+soldeDC(sansLettrage)+
+      '</b> ('+nbSansLettrage+' ligne'+(nbSansLettrage>1?'s':'')+')' +
       (mode==='groupe4' && details.length ? '<br>Comptes détaillés regroupés : '+esc(details.join(', ')) : '') +
       '</p>' +
       '<div class="tableWrap"><table class="glTable"><thead><tr>' +
-      '<th>Date</th><th>Journal</th><th>N° pièce</th><th>Référence pièce</th>' +
+      '<th>Date</th><th>Journal</th><th>N° pièce</th><th>N° facture</th><th>Référence pièce</th>' +
       (mode==='groupe4' ? '<th>Compte détaillé</th>' : '') +
       '<th>Tiers</th><th>Libellé</th><th>Échéance</th><th>Lettrage proposé</th>' +
       '<th class="num">Débit</th><th class="num">Crédit</th><th class="num">Solde</th>' +
