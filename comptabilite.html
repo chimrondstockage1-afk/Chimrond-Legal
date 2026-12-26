@@ -98,6 +98,11 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
 @media print{.bilanTable{min-width:0;font-size:10px}.bilanTable td.lib{min-width:140px}}
 @media print{header,nav,#syncBar,.noprint{display:none!important}main{padding:0}.card{box-shadow:none;border:1px solid #ddd}.tableWrap{overflow:visible}}
 .printOnly{display:none}
+.ficheFourn{border-top:5px solid #0a7a42}
+.ficheFourn h3{margin-top:18px;border-bottom:1px solid #e5e7eb;padding-bottom:5px}
+.tiersNomBtn{background:none;padding:0;color:#0f3b5e;text-align:left;font-size:13px;text-decoration:underline}
+.grid2 textarea{width:100%;min-width:0}
+.badgeInactif{background:#fee2e2;color:#991b1b}
 .glTable{min-width:1220px}.glTable td.libelle{min-width:220px;white-space:normal}
 .lettrageTable{min-width:1360px}.btnSmall{padding:5px 9px;font-size:12px}.lettrageBadge{background:#dcfce7;color:#166534;font-size:13px}
 @media print{.glTable{min-width:0;font-size:9px}.glTable td.libelle{min-width:150px}}
@@ -173,6 +178,7 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
     <section id="tab-lettrage" class="tab card hidden"></section>
     <section id="tab-balance" class="tab card hidden"></section>
     <section id="tab-plan" class="tab card hidden"></section>
+    <section id="ficheFournisseur" class="card ficheFourn hidden"></section>
     <section id="tab-tiers" class="tab card hidden"></section>
     <section id="tab-sync" class="tab card hidden"></section>
     <section id="tab-declarations" class="tab card hidden"></section>
@@ -189,6 +195,8 @@ const TABLES = [
   ['compta_ecritures','date_ecriture'],['compta_ecriture_lignes','id'],['compta_stock_mouvements','date_mouvement']
 ];
 let DATA = {}, ERRORS = {}, SESSION = null, SYNC_GESTION = null;
+let FOURNISSEUR_FICHE_ID = undefined; // undefined = fiche fermee, null = nouveau, id = modification
+let RPC_PARAMS_CACHE = {};
 
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -263,6 +271,7 @@ async function refreshSession(){
 }
 function logout(){
   SESSION = null; DATA = {}; ERRORS = {}; SYNC_GESTION = null;
+  FOURNISSEUR_FICHE_ID = undefined; RPC_PARAMS_CACHE = {};
   localStorage.removeItem('compta_officiel_session');
   $('app').classList.add('hidden'); $('loginCard').classList.remove('hidden');
   $('btnLogout').style.display = 'none'; $('btnReload').style.display = 'none';
@@ -364,6 +373,8 @@ function filteredDocuments(){
 function showTab(name, btn){
   document.querySelectorAll('.tab').forEach(s=>s.classList.add('hidden'));
   $('tab-'+name).classList.remove('hidden');
+  const ficheFourn = $('ficheFournisseur');
+  if(ficheFourn) ficheFourn.classList.toggle('hidden', !(name==='tiers' && FOURNISSEUR_FICHE_ID!==undefined));
   document.querySelectorAll('nav button[data-tab]').forEach(b=>b.classList.toggle('active', b.dataset.tab===name));
 }
 function table(headers, bodyRows, foot){
@@ -2021,25 +2032,237 @@ function renderPlan(){
         '</td><td>'+esc(c.type||'')+'</td><td>'+(c.est_compte_tiers?'Oui':'')+'</td><td>'+(c.actif===false?'Non':'Oui')+'</td>'+
         '<td><button class="btnR noprint" style="padding:5px 10px" onclick="deleteCompte(\''+esc(c.id)+'\')">Supprimer</button></td></tr>'));
 }
+function isFournisseurTiers(t){
+  const type = String((t && t.type) || '').toLowerCase();
+  return type==='fournisseur' || type==='client_fournisseur';
+}
 function renderTiers(){
   const q=searchText();
-  const list=rows('compta_tiers').filter(t=>!q || [t.nom,t.ice,t.identifiant_fiscal,t.ville,t.type].join(' ').toLowerCase().includes(q));
+  const list=rows('compta_tiers').filter(t=>!q || [t.nom,t.ice,t.identifiant_fiscal,t.rc,t.telephone,t.ville,t.type,compteCodeOf(t.compte_client_id),compteCodeOf(t.compte_fournisseur_id)].join(' ').toLowerCase().includes(q));
   const manquants=comptesTiersManquants();
   $('tab-tiers').innerHTML='<h2>Tiers</h2><p class="muted">'+list.length+' tiers</p>' +
-    '<p class="small">Chaque client a son compte <b>3421xxxx</b> et chaque fournisseur son compte <b>4411xxxx</b>.</p>' +
-    '<div class="row noprint"><button class="btn" onclick="goNouveauTiers()">+ Nouveau tiers</button>' +
+    '<p class="small">Chaque client a son compte <b>3421xxxx</b> et chaque fournisseur son compte <b>4411xxxx</b>. Cliquez sur le nom d\'un fournisseur pour ouvrir sa fiche complète.</p>' +
+    '<div class="row noprint"><button class="btnG" onclick="ouvrirFicheFournisseur(null)">+ Nouveau fournisseur</button>' +
+    '<button class="btn" onclick="goNouveauTiers()">+ Nouveau tiers</button>' +
     (manquants.length
       ? '<button class="btnG" onclick="creerComptesTiersManquants(this)">Créer les comptes manquants ('+manquants.length+')</button>'
       : '<span class="badge" style="background:#dcfce7;color:#14532d">Comptes tiers OK ✓</span>') +
     '</div>' +
-    table([['Type'],['Nom'],['ICE'],['Ville'],['Compte client'],['Compte fournisseur'],['']],
-      list.map(t=>'<tr><td><span class="badge">'+esc(t.type||'')+'</span></td><td><b>'+esc(t.nom)+'</b>'+
-        (t.telephone?'<div class="small">'+esc(t.telephone)+'</div>':'')+'</td><td>'+esc(t.ice||'')+
-        '</td><td>'+esc(t.ville||'')+'</td><td>'+tiersCompteCell(t,'client')+'</td><td>'+tiersCompteCell(t,'fournisseur')+'</td>'+
-        '<td><button class="btnR noprint" style="padding:5px 10px" onclick="deleteTiers(\''+esc(t.id)+'\')">Supprimer</button></td></tr>'));
+    table([['Type'],['Nom'],['ICE'],['IF'],['Ville'],['Compte client'],['Compte fournisseur'],['']],
+      list.map(t=>{
+        const fourn=isFournisseurTiers(t);
+        const nomHtml=fourn
+          ? '<button type="button" class="tiersNomBtn" onclick="ouvrirFicheFournisseur(\''+esc(t.id)+'\')"><b>'+esc(t.nom)+'</b></button>'
+          : '<b>'+esc(t.nom)+'</b>';
+        return '<tr><td><span class="badge">'+esc(t.type||'')+'</span>' +
+          (t.actif===false ? '<div><span class="badge badgeInactif">Inactif</span></div>' : '') +
+          '</td><td>'+nomHtml+(t.telephone?'<div class="small">'+esc(t.telephone)+'</div>':'') +
+          '</td><td>'+esc(t.ice||'')+'</td><td>'+esc(t.identifiant_fiscal||'') +
+          '</td><td>'+esc(t.ville||'')+'</td><td>'+tiersCompteCell(t,'client')+'</td><td>'+tiersCompteCell(t,'fournisseur')+'</td>' +
+          '<td><div style="display:flex;gap:6px;flex-wrap:wrap">' +
+          (fourn ? '<button class="btn2 noprint btnSmall" onclick="ouvrirFicheFournisseur(\''+esc(t.id)+'\')">Fiche</button>' : '') +
+          '<button class="btnR noprint btnSmall" onclick="deleteTiers(\''+esc(t.id)+'\')">Supprimer</button></div></td></tr>';
+      }));
+}
+function fournField(id,label,value,opts){
+  opts=opts||{};
+  return '<div'+(opts.full?' class="full"':'')+'><label>'+esc(label)+'</label><input id="'+id+'" style="width:100%" value="'+esc(value ?? '')+'"' +
+    (opts.type?' type="'+opts.type+'"':'') +
+    (opts.placeholder?' placeholder="'+esc(opts.placeholder)+'"':'') +
+    (opts.inputmode?' inputmode="'+opts.inputmode+'"':'') +
+    (opts.attrs?' '+opts.attrs:'') +
+    (opts.readonly?' readonly':'') + ' autocomplete="off"></div>';
+}
+function fournSelect(id,label,value,options){
+  const vals=options.map(o=>String(o[0]));
+  const all=(value && !vals.includes(String(value))) ? options.concat([[String(value),String(value)]]) : options;
+  return '<div><label>'+esc(label)+'</label><select id="'+id+'" style="width:100%">' +
+    all.map(o=>'<option value="'+esc(o[0])+'"'+(String(value ?? '')===String(o[0])?' selected':'')+'>'+esc(o[1])+'</option>').join('') +
+    '</select></div>';
+}
+function ouvrirFicheFournisseur(id){
+  const t=id ? byId('compta_tiers',id) : null;
+  if(id && !t){ msg('appMsg','Fournisseur introuvable, actualisez la page.','err'); return; }
+  FOURNISSEUR_FICHE_ID=id || null;
+  const v=(field,defaut)=> t ? (t[field] ?? '') : (defaut ?? '');
+  let prochain='';
+  try{ prochain=nextCompteTiersCode('4411'); }catch(e){}
+  const codeActuel=t ? compteCodeOf(t.compte_fournisseur_id) : '';
+  const codeClient=t ? compteCodeOf(t.compte_client_id) : '';
+  $('ficheFournisseur').innerHTML=
+    '<h2>'+(t?'Fiche fournisseur':'Nouveau fournisseur')+'</h2>' +
+    (t ? '<p class="muted">'+esc(t.nom||'')+(codeActuel?' • Compte '+esc(codeActuel):'')+(t.type==='client_fournisseur'?' • Client et fournisseur':'')+'</p>'
+       : '<p class="muted">Le compte 4411xxxx est créé en même temps que le fournisseur.</p>') +
+    '<div id="ficheFournMsg"></div>' +
+    '<h3>Identification légale</h3><div class="grid2">' +
+    fournField('fFournNom','Raison sociale / Nom *',v('nom'),{full:true}) +
+    fournSelect('fFournForme','Forme juridique',v('forme_juridique'),[['','—'],['SARL','SARL'],['SARL AU','SARL AU'],['SA','SA'],['SAS','SAS'],['SNC','SNC'],['Personne physique','Personne physique'],['Autre','Autre']]) +
+    (t
+      ? fournField('fFournCodeCompte','Code compte fournisseur',codeActuel,{readonly:true})
+      : fournField('fFournCodeCompte','Code compte existant (optionnel)','',{placeholder:prochain?('Vide = automatique : '+prochain):'Vide = automatique',inputmode:'numeric'})) +
+    fournField('fFournIce','ICE',v('ice'),{inputmode:'numeric'}) +
+    fournField('fFournIf','Identifiant fiscal (IF)',v('identifiant_fiscal')) +
+    fournField('fFournRc','RC',v('rc')) +
+    fournField('fFournRcVille','Ville du RC',v('rc_ville')) +
+    fournField('fFournTp','Taxe professionnelle (Patente)',v('taxe_professionnelle')) +
+    fournField('fFournCnss','CNSS',v('cnss')) +
+    '</div>' +
+    (t ? '' : '<p class="small">Code compte existant : remplissez-le seulement si le compte 4411xxxx existe déjà dans le plan comptable. Sinon laissez vide.</p>') +
+    (codeClient ? '<p class="small">Compte client lié : <b>'+esc(codeClient)+'</b> (non modifié ici)</p>' : '') +
+    '<h3>Adresse et contact</h3><div class="grid2">' +
+    fournField('fFournAdresse','Adresse',v('adresse'),{full:true}) +
+    fournField('fFournVille','Ville',v('ville')) +
+    fournField('fFournCodePostal','Code postal',v('code_postal')) +
+    fournField('fFournPays','Pays',v('pays','Maroc')) +
+    fournField('fFournTel','Téléphone',v('telephone'),{type:'tel'}) +
+    fournField('fFournEmail','Email',v('email'),{type:'email',full:true}) +
+    '</div>' +
+    '<h3>Banque et paiement</h3><div class="grid2">' +
+    fournField('fFournBanque','Banque',v('banque_nom')) +
+    fournField('fFournRib','RIB',v('rib'),{inputmode:'numeric'}) +
+    fournSelect('fFournMode','Mode de paiement habituel',v('mode_paiement_habituel'),[['','—'],['especes','Espèces'],['cheque','Chèque'],['virement','Virement'],['effet','Effet'],['carte','Carte'],['autre','Autre']]) +
+    fournField('fFournDelai','Délai de paiement (jours)',t?(t.delai_paiement_jours ?? ''):30,{type:'number',attrs:'min="0" step="1" inputmode="numeric"'}) +
+    fournSelect('fFournAssujetti','Assujetti à la TVA',t?(t.assujetti_tva===true?'oui':(t.assujetti_tva===false?'non':'')):'',[['','Non renseigné'],['oui','Oui'],['non','Non']]) +
+    '<div><label>Statut</label><label style="font-size:14px;color:#111"><input id="fFournActif" type="checkbox" style="min-width:0;width:auto"'+((!t||t.actif!==false)?' checked':'')+'> Actif</label></div>' +
+    '</div>' +
+    '<h3>Informations complémentaires</h3><div class="grid2">' +
+    '<div class="full"><label>Notes</label><textarea id="fFournNotes" rows="3" style="width:100%">'+esc(v('notes'))+'</textarea></div>' +
+    '</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">' +
+    '<button class="btnG" id="btnSaveFicheFourn" onclick="saveFicheFournisseur()" style="flex:1;padding:13px">'+(t?'Enregistrer les modifications':'Créer le fournisseur')+'</button>' +
+    '<button class="btn2" onclick="fermerFicheFournisseur()" style="padding:13px">Fermer</button></div>';
+  $('ficheFournisseur').classList.remove('hidden');
+  $('ficheFournisseur').scrollIntoView({behavior:'smooth',block:'start'});
+}
+function fermerFicheFournisseur(){
+  FOURNISSEUR_FICHE_ID=undefined;
+  const box=$('ficheFournisseur');
+  if(box){ box.classList.add('hidden'); box.innerHTML=''; }
+}
+async function rpcParamNames(fn){
+  if(Object.prototype.hasOwnProperty.call(RPC_PARAMS_CACHE,fn)) return RPC_PARAMS_CACHE[fn];
+  let names=null;
+  try{
+    const c=config();
+    const r=await fetch(c.url+'/rest/v1/',{headers:{'apikey':c.key,'Authorization':'Bearer '+SESSION.access_token}});
+    if(r.ok){
+      const spec=await r.json();
+      const def=spec && spec.definitions && spec.definitions[fn];
+      if(def && def.properties) names=Object.keys(def.properties);
+      if(!names && spec && spec.paths && spec.paths['/rpc/'+fn]){
+        const post=spec.paths['/rpc/'+fn].post || {};
+        const params=post.parameters || [];
+        const bodyParam=params.find(p=>p.in==='body');
+        const ref=bodyParam && bodyParam.schema && bodyParam.schema.$ref;
+        if(ref){
+          const d2=spec.definitions && spec.definitions[ref.split('/').pop()];
+          if(d2 && d2.properties) names=Object.keys(d2.properties);
+        }
+        if(!names){
+          const direct=params.filter(p=>p.name && p.name!=='body').map(p=>p.name);
+          if(direct.length) names=direct;
+        }
+      }
+    }
+  }catch(e){}
+  RPC_PARAMS_CACHE[fn]=names;
+  return names;
+}
+async function apiRpcFournisseur(fn,valeurs,codeCompte){
+  const connus=['nom','ice','identifiant_fiscal','rc','rc_ville','taxe_professionnelle','cnss','forme_juridique','adresse','ville','code_postal','pays','telephone','email','banque_nom','rib','mode_paiement_habituel','delai_paiement_jours','assujetti_tva','notes'];
+  const params=await rpcParamNames(fn);
+  const body={};
+  if(valeurs.tiers_id) body.p_tiers_id=valeurs.tiers_id;
+  connus.forEach(k=>{
+    const p='p_'+k;
+    if(!params || params.includes(p)) body[p]=(valeurs[k]===undefined?null:valeurs[k]);
+  });
+  if(params && params.includes('p_actif')) body.p_actif=valeurs.actif;
+  const codeParam=params ? params.find(p=>p!=='p_code_postal' && /code/.test(p)) : null;
+  if(codeCompte){
+    if(!codeParam) throw new Error('Le code compte existant '+codeCompte+' ne peut pas être transmis à la fonction '+fn+'. Rien n\'a été créé. Laissez le code vide pour un code automatique, ou signalez ce message.');
+    body[codeParam]=codeCompte;
+  }else if(codeParam){
+    body[codeParam]=null;
+  }
+  const c=config();
+  const r=await fetch(c.url+'/rest/v1/rpc/'+fn,{
+    method:'POST',
+    headers:{'apikey':c.key,'Authorization':'Bearer '+SESSION.access_token,'Content-Type':'application/json'},
+    body:JSON.stringify(body)
+  });
+  const j=await r.json().catch(()=>null);
+  if(!r.ok) throw new Error((j && (j.message || j.hint || j.details)) || ('Erreur '+r.status));
+  return Array.isArray(j) ? j[0] : j;
+}
+async function saveFicheFournisseur(){
+  const id=FOURNISSEUR_FICHE_ID;
+  if(id===undefined) return;
+  const val=field=>{ const el=$(field); return el ? el.value.trim() : ''; };
+  const nom=val('fFournNom');
+  if(!nom){ msg('ficheFournMsg','Entrez la raison sociale / le nom du fournisseur.','err'); return; }
+  const codeCompte=id ? '' : val('fFournCodeCompte').replace(/\s/g,'');
+  if(codeCompte && !/^4411\d{4}$/.test(codeCompte)){ msg('ficheFournMsg','Code compte invalide : format 4411xxxx (8 chiffres).','err'); return; }
+  const email=val('fFournEmail');
+  if(email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){ msg('ficheFournMsg','Email invalide.','err'); return; }
+  const delaiTxt=val('fFournDelai');
+  const delai=delaiTxt==='' ? 0 : parseInt(delaiTxt,10);
+  if(isNaN(delai) || delai<0){ msg('ficheFournMsg','Délai de paiement invalide.','err'); return; }
+  const assujetti=val('fFournAssujetti');
+  const actif=$('fFournActif').checked;
+  const valeurs={
+    tiers_id:id || null,
+    nom:nom,
+    ice:val('fFournIce') || null,
+    identifiant_fiscal:val('fFournIf') || null,
+    rc:val('fFournRc') || null,
+    rc_ville:val('fFournRcVille') || null,
+    taxe_professionnelle:val('fFournTp') || null,
+    cnss:val('fFournCnss') || null,
+    forme_juridique:val('fFournForme') || null,
+    adresse:val('fFournAdresse') || null,
+    ville:val('fFournVille') || null,
+    code_postal:val('fFournCodePostal') || null,
+    pays:val('fFournPays') || 'Maroc',
+    telephone:val('fFournTel') || null,
+    email:email || null,
+    banque_nom:val('fFournBanque') || null,
+    rib:val('fFournRib') || null,
+    mode_paiement_habituel:val('fFournMode') || null,
+    delai_paiement_jours:delai,
+    assujetti_tva:assujetti==='oui' ? true : (assujetti==='non' ? false : null),
+    notes:val('fFournNotes') || null,
+    actif:actif
+  };
+  const btn=$('btnSaveFicheFourn');
+  if(btn){ btn.disabled=true; btn.textContent=id?'Enregistrement...':'Création...'; }
+  msg('ficheFournMsg','','ok');
+  try{
+    const res=await apiRpcFournisseur(id?'compta_modifier_fournisseur':'compta_creer_fournisseur',valeurs,codeCompte);
+    const tiersId=(res && (res.tiers_id || res.id)) || id;
+    const avant=id ? byId('compta_tiers',id) : null;
+    let actifWarn='';
+    if(tiersId && ((!id && !actif) || (avant && ((avant.actif!==false)!==actif)))){
+      try{
+        await apiWrite('PATCH','compta_tiers',{actif:actif},'id=eq.'+encodeURIComponent(tiersId));
+      }catch(e){
+        actifWarn=' Attention : le statut Actif/Inactif n\'a pas pu être mis à jour ('+e.message+').';
+      }
+    }
+    fermerFicheFournisseur();
+    await loadAll();
+    showTab('tiers',document.querySelector('nav button[data-tab="tiers"]'));
+    const tiersApres=tiersId ? byId('compta_tiers',tiersId) : null;
+    const code=(res && res.code_compte) || codeCompte || (tiersApres ? compteCodeOf(tiersApres.compte_fournisseur_id) : '');
+    msg('appMsg',(id?'Fournisseur modifié : ':'Fournisseur créé : ')+nom+(code?' • Compte '+code:'')+actifWarn,actifWarn?'warn':'ok');
+  }catch(e){
+    msg('ficheFournMsg',e.message,'err');
+    if(btn){ btn.disabled=false; btn.textContent=id?'Enregistrer les modifications':'Créer le fournisseur'; }
+  }
 }
 async function deleteTiers(id){
   if(!confirm('Supprimer ce tiers ?')) return;
+  if(String(FOURNISSEUR_FICHE_ID || '')===String(id)) fermerFicheFournisseur();
   try{
     await apiWrite('DELETE','compta_tiers',null,'id=eq.'+encodeURIComponent(id));
     await loadAll();
@@ -2902,7 +3125,8 @@ function renderSaisie(){
     '<button class="btnG" id="btnSaveEcritureValider" onclick="saveEcriture(true)" style="flex:1;padding:13px">Enregistrer + Valider</button></div>' +
     '<p class="small">Un brouillon reste visible dans le Journal, mais il n\'est pas comptabilisé dans les totaux, les soldes, le Grand Livre, la Balance ni le Bilan.</p>' +
 
-    '<h3 id="nouveauTiers" style="margin-top:26px">Nouveau tiers (client / fournisseur)</h3><div id="tiersMsg"></div>' +
+    '<h3 id="nouveauTiers" style="margin-top:26px">Nouveau tiers (client / autre)</h3>' +
+    '<p class="small">Pour un fournisseur, utilisez <b>Tiers → + Nouveau fournisseur</b> : fiche complète avec ICE, IF, RC, Patente et CNSS.</p><div id="tiersMsg"></div>' +
     '<div class="grid2">' +
     '<div><label>Type</label><select id="tType" style="width:100%" onchange="updateTiersComptePreview()"><option value="client">Client</option><option value="fournisseur">Fournisseur</option><option value="client_fournisseur">Client et fournisseur</option><option value="autre">Autre</option></select></div>' +
     '<div><label>Nom *</label><input id="tNom" style="width:100%" oninput="updateTiersComptePreview()"></div>' +
