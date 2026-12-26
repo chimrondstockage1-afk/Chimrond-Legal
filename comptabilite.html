@@ -107,6 +107,11 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
 .lettrageTable{min-width:1360px}.btnSmall{padding:5px 9px;font-size:12px}.lettrageBadge{background:#dcfce7;color:#166534;font-size:13px}
 @media print{.glTable{min-width:0;font-size:9px}.glTable td.libelle{min-width:150px}}
 @media print{.printOnly{display:block}.screenOnly{display:none!important}.balancePrint table{min-width:0;font-size:10px}}
+
+.declTable{min-width:1480px}
+.declTable th{position:sticky;top:0;z-index:1}
+tr.declAlerte td{background:#fef2f2}
+@media print{.declTable{min-width:0;font-size:9px}.declTable td{padding:4px 5px}}
 </style>
 </head>
 <body>
@@ -156,6 +161,8 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
       <button data-tab="tiers" onclick="showTab('tiers',this)">Tiers</button>
       <button data-tab="sync" onclick="showTab('sync',this)">Sync Gestion</button>
       <button data-tab="declarations" onclick="showTab('declarations',this)">Déclarations</button>
+      <button data-tab="etatventes" onclick="showTab('etatventes',this)">État des ventes</button>
+      <button data-tab="deduction" onclick="showTab('deduction',this)">Déduction TVA</button>
       <button onclick="window.print()">🖨 Imprimer</button>
     </nav>
 
@@ -182,6 +189,8 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
     <section id="tab-tiers" class="tab card hidden"></section>
     <section id="tab-sync" class="tab card hidden"></section>
     <section id="tab-declarations" class="tab card hidden"></section>
+    <section id="tab-etatventes" class="tab card hidden"></section>
+    <section id="tab-deduction" class="tab card hidden"></section>
   </div>
 </main>
 
@@ -2727,18 +2736,488 @@ function docsDetailTable(title, docs, achat){
     body,
     '<td colspan="5">Totaux</td><td class="num">'+fmt(ht)+'</td><td class="num">'+fmt(tva)+'</td><td class="num">'+fmt(ttc)+'</td>');
 }
+
+/* ===== État des ventes + Déduction TVA (développés depuis les modèles Excel) =====
+   Principe : aucune saisie dans ces pages. Elles lisent les documents validés
+   et leurs paiements. Corriger une ligne = corriger la facture ou le paiement. */
+let EV_BASE = 'facturation';      // facturation | encaissement
+let EV_CAT = '';                  // '' | Société identifiée | Divers local | Export
+let EV_MODE = '';                 // '' | espece | cheque | virement | effet | carte | autre | non_encaisse
+let DED_BASE = 'paiement';        // paiement (modèle du comptable) | facture
+let DED_NATURE = '';              // '' | immo | autres
+let DED_TAUX = '';                // '' | 20 | 10 | 0 ...
+let DED_PRORATA = 100;            // % article 104 CGI
+let EV_ROWS_CSV = [], DED_ROWS_CSV = [];
+
+function round2(v){ return Math.round(num(v)*100)/100; }
+function declEntreprise(){
+  const ent = rows('compta_entreprise')[0] || {};
+  return {
+    raison: ent.raison_sociale || 'CHIMROND SARL',
+    ice: ent.ice || '',
+    ville: ent.ville || 'Casablanca',
+    ifiscal: ent.identifiant_fiscal || ent.if || ent.numero_identification_fiscale || ent.identifiantFiscal || ''
+  };
+}
+function declPeriodeLabel(){
+  const d = $('fDebut').value, f = $('fFin').value;
+  const ex = byId('compta_exercices', $('fExercice').value);
+  if(d && f){
+    const q = {'01-01':'1','04-01':'2','07-01':'3','10-01':'4'}[d.slice(5)];
+    const fins = {'03-31':'1','06-30':'2','09-30':'3','12-31':'4'}[f.slice(5)];
+    if(q && q === fins && d.slice(0,4) === f.slice(0,4))
+      return 'Trimestre ' + q + ' / Année ' + d.slice(0,4);
+    return 'Période du ' + dfr(d) + ' au ' + dfr(f);
+  }
+  if(d) return 'À partir du ' + dfr(d);
+  if(f) return 'Jusqu\'au ' + dfr(f);
+  return ex ? 'Exercice ' + ex.annee : 'Toutes périodes';
+}
+function setTrimestreDecl(q){
+  const ex = byId('compta_exercices', $('fExercice').value);
+  const annee = ex ? num(ex.annee) : new Date().getFullYear();
+  const bornes = {1:['01-01','03-31'],2:['04-01','06-30'],3:['07-01','09-30'],4:['10-01','12-31']}[q];
+  if(!bornes) return;
+  $('fDebut').value = annee + '-' + bornes[0];
+  $('fFin').value = annee + '-' + bornes[1];
+  renderAll();
+}
+function trimestreButtons(){
+  return '<div class="row noprint"><div><label>Trimestre (année de l\'exercice choisi)</label><div>' +
+    [1,2,3,4].map(q => '<button class="btn2 btnSmall" onclick="setTrimestreDecl(' + q + ')">T' + q + '</button>').join(' ') +
+    ' <button class="btn2 btnSmall" onclick="document.getElementById(\'fDebut\').value=\'\';document.getElementById(\'fFin\').value=\'\';renderAll()">Toute la période</button>' +
+    '</div></div></div>';
+}
+function docTiersObj(d){ return byId('compta_tiers', d.tiers_id); }
+function docNom(d){ return d.tiers_nom_snapshot || tiersLabel(d.tiers_id) || 'Sans tiers'; }
+function docIce(d){ const t = docTiersObj(d); return String(d.tiers_ice_snapshot || (t && t.ice) || '').trim(); }
+function docIf(d){ const t = docTiersObj(d); return String((t && t.identifiant_fiscal) || '').trim(); }
+function categorieClient(d){
+  const t = docTiersObj(d) || {};
+  const pays = String(t.pays || '').trim().toLowerCase();
+  if(pays && !['maroc','ma','morocco'].includes(pays)) return 'Export';
+  if(docIce(d) || docIf(d) || t.forme_juridique) return 'Société identifiée';
+  return 'Divers local';
+}
+function paiementsDoc(d){
+  return rows('compta_paiement_allocations')
+    .filter(a => String(a.document_id) === String(d.id))
+    .map(a => ({alloc:a, pay:byId('compta_paiements', a.paiement_id), montant:num(a.montant_alloue)}))
+    .filter(x => x.pay && String(x.pay.statut) === 'valide')
+    .sort((a,b) => String(a.pay.date_paiement).localeCompare(String(b.pay.date_paiement)));
+}
+function paiementsDocPeriode(d){ return paiementsDoc(d).filter(x => inPeriod(x.pay.date_paiement)); }
+function tauxDoc(d){
+  const taux = [...new Set(documentLines(d.id).map(l => num(l.taux_tva)))].sort((a,b)=>b-a);
+  return taux;
+}
+function tauxLabel(d){
+  const t = tauxDoc(d);
+  return t.length ? t.map(x => (Math.round(x*100)/100) + '%').join(' / ') : '';
+}
+function designationDoc(d){
+  const noms = [...new Set(documentLines(d.id).map(l => String(l.designation || '').trim()).filter(Boolean))];
+  return noms.join(' + ');
+}
+function natureAchat(d){
+  const split = tvaDocumentSplit(d);
+  if(Math.abs(split.immo) > 0.005 && Math.abs(split.autres) <= 0.005) return 'immo';
+  if(Math.abs(split.autres) > 0.005 && Math.abs(split.immo) <= 0.005) return 'autres';
+  return 'mixte';
+}
+function mpCode(mode){
+  return {espece:'1', cheque:'2', virement:'3', effet:'4', carte:'7', autre:'7'}[mode] || '';
+}
+function docsDeclBase(type){
+  const ex = $('fExercice').value, q = searchText();
+  return rows('compta_documents').filter(d => {
+    if(!documentEstValide(d)) return false;
+    if(type === 'vente' ? !isVente(d) : !isAchat(d)) return false;
+    if(ex && String(d.exercice_id) !== ex) return false;
+    if(q && ![d.numero, d.reference_externe, docNom(d), docIce(d), docIf(d)].join(' ').toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+function alertesDocCommunes(d, achat){
+  const a = [];
+  const ref = achat ? (d.reference_externe || d.numero) : d.numero;
+  if(!ref) a.push(achat ? 'N° facture fournisseur manquant' : 'N° facture manquant');
+  const ice = docIce(d);
+  if(achat && !docIf(d)) a.push('Fournisseur sans IF');
+  if(achat && !ice) a.push('Fournisseur sans ICE');
+  if(!achat && categorieClient(d) === 'Société identifiée' && !ice) a.push('Société sans ICE');
+  if(ice && ice.replace(/\D/g,'').length !== 15) a.push('ICE ≠ 15 chiffres');
+  if(Math.abs(num(d.total_ht) + num(d.total_tva) - num(d.total_ttc)) > 0.02) a.push('Écart HT + TVA − TTC');
+  if(!documentLines(d.id).length) a.push('Aucune ligne');
+  return a;
+}
+function exportCsvDecl(nomFichier, entetes, lignes){
+  const cell = v => {
+    let s = (v === null || v === undefined) ? '' : String(v);
+    if(/^-?\d+\.\d+$/.test(s)) s = s.replace('.', ',');
+    return '"' + s.replace(/"/g, '""') + '"';
+  };
+  const csv = '﻿' + [entetes].concat(lignes).map(r => r.map(cell).join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
+  a.download = nomFichier;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function kpiDecl(items){
+  return '<div class="journalSummary">' + items.map(x =>
+    '<div><span>' + esc(x[1]) + '</span><b>' + esc(x[0]) + '</b></div>').join('') + '</div>';
+}
+function recapDecl(titre, entetes, lignes, foot){
+  return '<h3>' + esc(titre) + '</h3>' + table(entetes, lignes, foot);
+}
+
+/* ---------- État des ventes / Liste des ventes clientèle ---------- */
+function setEvBase(v){ EV_BASE = v; renderEtatVentes(); }
+function setEvCat(v){ EV_CAT = v; renderEtatVentes(); }
+function setEvMode(v){ EV_MODE = v; renderEtatVentes(); }
+function exportEtatVentes(){
+  exportCsvDecl('etat_des_ventes.csv',
+    ['N°','Date facture','N° facture','Client','Catégorie','ICE','IF','Taux TVA','HT','TVA','TTC','Droit de timbre','Mode','Date encaissement','Encaissé','Reste','Contrôle'],
+    EV_ROWS_CSV);
+}
+function renderEtatVentes(){
+  const box = $('tab-etatventes');
+  if(!box) return;
+  const ent = declEntreprise();
+  let docs = docsDeclBase('vente');
+  const nbNonValides = rows('compta_documents').filter(d => isVente(d) && !documentEstValide(d) &&
+    (!$('fExercice').value || String(d.exercice_id) === $('fExercice').value)).length;
+
+  let lignes = docs.map(d => {
+    const signe = documentSigne(d);
+    const paysPeriode = paiementsDocPeriode(d);
+    const encaissePeriode = round2(paysPeriode.reduce((s,x)=>s+x.montant,0));
+    const encaisseTotal = round2(paiementsDoc(d).reduce((s,x)=>s+x.montant,0));
+    const totalPayer = docTotal(d);
+    const ratio = totalPayer > 0 ? Math.min(encaissePeriode / totalPayer, 1) : 0;
+    const baseEnc = EV_BASE === 'encaissement';
+    const ht = round2(signe * num(d.total_ht) * (baseEnc ? ratio : 1));
+    const tva = round2(signe * num(d.total_tva) * (baseEnc ? ratio : 1));
+    const ttc = round2(signe * num(d.total_ttc) * (baseEnc ? ratio : 1));
+    const modes = [...new Set(paiementsDoc(d).map(x => x.pay.mode_paiement).filter(Boolean))];
+    const reste = docReste(d);
+    const alertes = alertesDocCommunes(d, false);
+    if(reste > 0.005) alertes.push('Reste à encaisser ' + fmt(reste));
+    if(paiementsDoc(d).some(x => String(x.pay.date_paiement) < String(d.date_document).slice(0,10)))
+      alertes.push('Encaissé avant la date de facture');
+    return {d:d, signe:signe, ht:ht, tva:tva, ttc:ttc,
+      timbre: round2(signe * num(d.droit_timbre) * (baseEnc ? ratio : 1)),
+      cat: categorieClient(d), modes: modes,
+      encaisse: baseEnc ? encaissePeriode : encaisseTotal,
+      reste: reste, alertes: alertes,
+      dateTri: baseEnc && paysPeriode.length ? paysPeriode[0].pay.date_paiement : d.date_document,
+      datesEnc: [...new Set((baseEnc ? paysPeriode : paiementsDoc(d)).map(x => dfr(x.pay.date_paiement)))].join(', ')};
+  }).filter(x => EV_BASE === 'encaissement'
+      ? paiementsDocPeriode(x.d).length > 0
+      : inPeriod(x.d.date_document));
+
+  if(EV_CAT) lignes = lignes.filter(x => x.cat === EV_CAT);
+  if(EV_MODE === 'non_encaisse') lignes = lignes.filter(x => x.reste > 0.005);
+  else if(EV_MODE) lignes = lignes.filter(x => x.modes.includes(EV_MODE));
+  lignes.sort((a,b) => String(a.dateTri).localeCompare(String(b.dateTri)) ||
+    String(a.d.numero || '').localeCompare(String(b.d.numero || '')));
+
+  // Doublons de numéro dans la sélection
+  const compteNum = {};
+  lignes.forEach(x => { if(x.d.numero) compteNum[x.d.numero] = (compteNum[x.d.numero] || 0) + 1; });
+  lignes.forEach(x => { if(x.d.numero && compteNum[x.d.numero] > 1) x.alertes.push('N° en double'); });
+
+  const tot = lignes.reduce((s,x)=>({ht:s.ht+x.ht, tva:s.tva+x.tva, ttc:s.ttc+x.ttc,
+    timbre:s.timbre+x.timbre, enc:s.enc+x.encaisse, reste:s.reste+x.reste}),
+    {ht:0,tva:0,ttc:0,timbre:0,enc:0,reste:0});
+  const nbAlertes = lignes.filter(x => x.alertes.length).length;
+
+  EV_ROWS_CSV = lignes.map((x,i) => [i+1, dfr(x.d.date_document), x.d.numero || '', docNom(x.d), x.cat,
+    docIce(x.d), docIf(x.d), tauxLabel(x.d), x.ht.toFixed(2), x.tva.toFixed(2), x.ttc.toFixed(2),
+    x.timbre.toFixed(2), x.modes.map(modeLabel).join(' + ') || 'Non encaissé', x.datesEnc,
+    x.encaisse.toFixed(2), x.reste.toFixed(2), x.alertes.join(' • ')]);
+
+  const body = lignes.map((x,i) =>
+    '<tr' + (x.alertes.length ? ' class="declAlerte"' : '') + '><td>' + (i+1) + '</td><td>' + dfr(x.d.date_document) +
+    '</td><td>' + esc(x.d.numero || '') + '</td><td style="white-space:normal;min-width:170px"><b>' + esc(docNom(x.d)) + '</b>' +
+    (x.signe < 0 ? ' <span class="badge">Avoir</span>' : '') + '</td><td>' + esc(x.cat) +
+    '</td><td>' + esc(docIce(x.d)) + '</td><td>' + esc(docIf(x.d)) + '</td><td>' + esc(tauxLabel(x.d)) +
+    '</td><td class="num">' + fmt(x.ht) + '</td><td class="num">' + fmt(x.tva) + '</td><td class="num">' + fmt(x.ttc) +
+    '</td><td class="num">' + (x.timbre ? fmt(x.timbre) : '') +
+    '</td><td>' + esc(x.modes.map(modeLabel).join(' + ') || 'Non encaissé') +
+    '</td><td>' + esc(x.datesEnc) + '</td><td class="num">' + fmt(x.encaisse) +
+    '</td><td class="num">' + (x.reste > 0.005 ? '<b>' + fmt(x.reste) + '</b>' : fmt(x.reste)) +
+    '</td><td style="white-space:normal;min-width:180px">' + esc(x.alertes.join(' • ')) + '</td></tr>');
+
+  // Récap par catégorie
+  const cats = ['Société identifiée','Divers local','Export'].map(cat => {
+    const l = lignes.filter(x => x.cat === cat);
+    return {cat:cat, n:l.length,
+      ht:l.reduce((s,x)=>s+x.ht,0), tva:l.reduce((s,x)=>s+x.tva,0), ttc:l.reduce((s,x)=>s+x.ttc,0)};
+  });
+  // Récap encaissements par mode (paiements des factures affichées)
+  const parMode = {};
+  lignes.forEach(x => {
+    (EV_BASE === 'encaissement' ? paiementsDocPeriode(x.d) : paiementsDoc(x.d)).forEach(p => {
+      const m = p.pay.mode_paiement || 'autre';
+      if(!parMode[m]) parMode[m] = {n:0, montant:0};
+      parMode[m].n++; parMode[m].montant += p.montant;
+    });
+  });
+  // Récap par client
+  const parClient = {};
+  lignes.forEach(x => {
+    const k = docNom(x.d);
+    if(!parClient[k]) parClient[k] = {nom:k, ice:docIce(x.d), cat:x.cat, n:0, ht:0, tva:0, ttc:0, enc:0, reste:0};
+    const c = parClient[k]; c.n++; c.ht += x.ht; c.tva += x.tva; c.ttc += x.ttc; c.enc += x.encaisse; c.reste += x.reste;
+  });
+
+  box.innerHTML =
+    '<h2>État des ventes — Liste des ventes clientèle</h2>' +
+    '<p class="small"><b>' + esc(ent.raison) + '</b>' +
+    (ent.ifiscal ? ' • IF ' + esc(ent.ifiscal) : ' • <b>IF entreprise manquant</b> dans compta_entreprise') +
+    (ent.ice ? ' • ICE ' + esc(ent.ice) : '') + ' • <b>' + esc(declPeriodeLabel()) + '</b>' +
+    ' • Base : <b>' + (EV_BASE === 'encaissement' ? 'Encaissement' : 'Facturation') + '</b>' +
+    (nbNonValides ? ' • Documents vente non validés exclus : <b>' + nbNonValides + '</b>' : '') + '</p>' +
+    (EV_BASE === 'encaissement'
+      ? '<div class="warn">Base encaissement : seules les factures encaissées dans la période sont affichées, et HT / TVA / TTC sont <b>proratisés</b> sur le montant encaissé dans la période.</div>'
+      : '<p class="small">Base facturation : factures validées dont la date est dans la période choisie en haut (Exercice / Date début / Date fin).</p>') +
+    trimestreButtons() +
+    '<div class="row noprint">' +
+    '<div><label>Base</label><select onchange="setEvBase(this.value)">' +
+    '<option value="facturation"' + (EV_BASE==='facturation'?' selected':'') + '>Facturation (date facture)</option>' +
+    '<option value="encaissement"' + (EV_BASE==='encaissement'?' selected':'') + '>Encaissement (date paiement)</option></select></div>' +
+    '<div><label>Catégorie</label><select onchange="setEvCat(this.value)">' +
+    '<option value="">Toutes</option>' +
+    ['Société identifiée','Divers local','Export'].map(c =>
+      '<option' + (EV_CAT===c?' selected':'') + '>' + c + '</option>').join('') + '</select></div>' +
+    '<div><label>Mode</label><select onchange="setEvMode(this.value)">' +
+    '<option value="">Tous</option>' +
+    [['espece','Espèces'],['cheque','Chèque'],['virement','Virement'],['effet','Effet'],['carte','Carte'],['non_encaisse','Reste à encaisser']]
+      .map(m => '<option value="' + m[0] + '"' + (EV_MODE===m[0]?' selected':'') + '>' + m[1] + '</option>').join('') +
+    '</select></div>' +
+    '<div><button class="btnG" onclick="exportEtatVentes()">⬇ Export Excel (CSV)</button></div>' +
+    '<div><button class="btn2" onclick="window.print()">🖨 Imprimer</button></div></div>' +
+    kpiDecl([[lignes.length,'Factures'],[fmt(tot.ht),'CA HT'],[fmt(tot.tva),'TVA facturée'],[fmt(tot.ttc),'TTC'],
+      [fmt(tot.enc),'Encaissé'],[fmt(tot.reste),'Reste à encaisser'],[fmt(tot.timbre),'Droit de timbre'],
+      [nbAlertes,'Lignes en alerte']]) +
+    '<div class="tableWrap"><table class="declTable"><thead><tr>' +
+    ['N°','Date facture','N° facture','Client','Catégorie','ICE','IF','Taux','HT','TVA','TTC','Timbre','Mode','Date encaissement','Encaissé','Reste','Contrôle']
+      .map((h,i) => '<th' + (i>=8 && i<=15 ? ' class="num"' : '') + '>' + h + '</th>').join('') +
+    '</tr></thead><tbody>' + (body.join('') || '<tr><td colspan="17" class="muted">Aucune facture de vente validée dans cette période.</td></tr>') +
+    '</tbody><tfoot><tr><td colspan="8">Totaux</td><td class="num">' + fmt(tot.ht) + '</td><td class="num">' + fmt(tot.tva) +
+    '</td><td class="num">' + fmt(tot.ttc) + '</td><td class="num">' + fmt(tot.timbre) +
+    '</td><td colspan="2"></td><td class="num">' + fmt(tot.enc) + '</td><td class="num">' + fmt(tot.reste) + '</td><td></td></tr></tfoot></table></div>' +
+    recapDecl('Récapitulatif par catégorie', [['Catégorie'],['Factures',1],['HT',1],['TVA',1],['TTC',1],['% CA HT',1]],
+      cats.map(c => '<tr><td>' + esc(c.cat) + '</td><td class="num">' + c.n + '</td><td class="num">' + fmt(c.ht) +
+        '</td><td class="num">' + fmt(c.tva) + '</td><td class="num">' + fmt(c.ttc) + '</td><td class="num">' +
+        (tot.ht ? fmt(c.ht/tot.ht*100) + ' %' : '') + '</td></tr>'),
+      '<td>Total</td><td class="num">' + lignes.length + '</td><td class="num">' + fmt(tot.ht) + '</td><td class="num">' +
+        fmt(tot.tva) + '</td><td class="num">' + fmt(tot.ttc) + '</td><td></td>') +
+    recapDecl('Encaissements par mode (caisse / banque)', [['Mode'],['Paiements',1],['Montant encaissé',1]],
+      Object.keys(parMode).sort().map(m => '<tr><td>' + esc(modeLabel(m)) + '</td><td class="num">' + parMode[m].n +
+        '</td><td class="num">' + fmt(parMode[m].montant) + '</td></tr>')) +
+    recapDecl('Récapitulatif par client', [['Client'],['ICE'],['Catégorie'],['Factures',1],['HT',1],['TVA',1],['TTC',1],['Encaissé',1],['Reste',1]],
+      Object.values(parClient).sort((a,b)=>b.ht-a.ht).map(c =>
+        '<tr><td>' + esc(c.nom) + '</td><td>' + esc(c.ice) + '</td><td>' + esc(c.cat) + '</td><td class="num">' + c.n +
+        '</td><td class="num">' + fmt(c.ht) + '</td><td class="num">' + fmt(c.tva) + '</td><td class="num">' + fmt(c.ttc) +
+        '</td><td class="num">' + fmt(c.enc) + '</td><td class="num">' + fmt(c.reste) + '</td></tr>')) +
+    '<p class="small">Rapprochement : CA HT ↔ compte 711 • TVA facturée ↔ 4455 • Encaissé ↔ 5141 / 5161 • Reste ↔ solde clients 3421. ' +
+    'Les encaissements sans facture (avances, « Augmentation ») ne sont pas dans cet état : ils ne sont pas du chiffre d\'affaires.</p>';
+}
+
+/* ---------- Déduction de TVA (Relevé de déduction, article 112 CGI) ---------- */
+function setDedBase(v){ DED_BASE = v; renderDeductionTVA(); }
+function setDedNature(v){ DED_NATURE = v; renderDeductionTVA(); }
+function setDedTaux(v){ DED_TAUX = v; renderDeductionTVA(); }
+function setDedProrata(v){ DED_PRORATA = Math.min(100, Math.max(0, num(v))); renderDeductionTVA(); }
+function exportDeduction(){
+  exportCsvDecl('releve_deduction_tva.csv',
+    ['N° ordre','N° facture','Date facture','Nom du fournisseur','IF fournisseur','ICE fournisseur',
+     'Désignation des biens et services','Montant HT','Taux','Montant TVA','Montant TTC','MP','Date de paiement','Nature','Contrôle'],
+    DED_ROWS_CSV);
+}
+function renderDeductionTVA(){
+  const box = $('tab-deduction');
+  if(!box) return;
+  const ent = declEntreprise();
+  const docs = docsDeclBase('achat');
+  const nbNonValides = rows('compta_documents').filter(d => isAchat(d) && !documentEstValide(d) &&
+    (!$('fExercice').value || String(d.exercice_id) === $('fExercice').value)).length;
+
+  let lignes = [];
+  docs.forEach(d => {
+    const signe = documentSigne(d);
+    const split = tvaDocumentSplit(d);
+    const nature = natureAchat(d);
+    const alertesBase = alertesDocCommunes(d, true);
+    if(!designationDoc(d)) alertesBase.push('Désignation manquante');
+    if(tauxDoc(d).length > 1) alertesBase.push('Plusieurs taux TVA sur la facture');
+    const totalPayer = docTotal(d);
+    if(DED_BASE === 'paiement'){
+      paiementsDocPeriode(d).forEach(p => {
+        const ratio = totalPayer > 0 ? Math.min(p.montant / totalPayer, 1) : 0;
+        const alertes = alertesBase.slice();
+        if(ratio < 0.999) alertes.push('Paiement partiel : TVA proratisée');
+        if(String(p.pay.date_paiement) < String(d.date_document).slice(0,10)) alertes.push('Payée avant la date de facture');
+        if(p.pay.mode_paiement === 'espece' && p.montant > 5000) alertes.push('Espèces > 5 000 DH : vérifier la déductibilité');
+        lignes.push({d:d, signe:signe, nature:nature, datePaiement:p.pay.date_paiement,
+          mode:p.pay.mode_paiement, refPaiement:p.pay.reference || '',
+          ht:round2(signe*num(d.total_ht)*ratio), tva:round2(signe*num(d.total_tva)*ratio),
+          ttc:round2(signe*num(d.total_ttc)*ratio),
+          tvaImmo:round2(split.immo*ratio), tvaAutres:round2(split.autres*ratio),
+          alertes:alertes, dateTri:p.pay.date_paiement});
+      });
+    } else if(inPeriod(d.date_document)){
+      const pays = paiementsDoc(d);
+      const alertes = alertesBase.slice();
+      if(docReste(d) > 0.005) alertes.push('Non payée entièrement : reste ' + fmt(docReste(d)));
+      lignes.push({d:d, signe:signe, nature:nature,
+        datePaiement: pays.length ? pays[pays.length-1].pay.date_paiement : '',
+        mode: pays.length ? pays[pays.length-1].pay.mode_paiement : '', refPaiement:'',
+        ht:round2(signe*num(d.total_ht)), tva:round2(signe*num(d.total_tva)), ttc:round2(signe*num(d.total_ttc)),
+        tvaImmo:split.immo, tvaAutres:split.autres, alertes:alertes, dateTri:d.date_document});
+    }
+  });
+  if(DED_NATURE) lignes = lignes.filter(x => x.nature === DED_NATURE || x.nature === 'mixte');
+  if(DED_TAUX !== '') lignes = lignes.filter(x => tauxDoc(x.d).some(t => String(t) === String(DED_TAUX)));
+  lignes.sort((a,b) => String(a.dateTri).localeCompare(String(b.dateTri)) ||
+    String(a.d.reference_externe || a.d.numero || '').localeCompare(String(b.d.reference_externe || b.d.numero || '')));
+
+  const compteRef = {};
+  lignes.forEach(x => {
+    const k = docNom(x.d) + '|' + (x.d.reference_externe || x.d.numero || '');
+    if(x.d.reference_externe || x.d.numero) compteRef[k] = (compteRef[k] || 0) + 1;
+  });
+  lignes.forEach(x => {
+    const k = docNom(x.d) + '|' + (x.d.reference_externe || x.d.numero || '');
+    if(compteRef[k] > 1 && DED_BASE === 'facture') x.alertes.push('Référence en double chez ce fournisseur');
+  });
+
+  const tot = lignes.reduce((s,x)=>({ht:s.ht+x.ht, tva:s.tva+x.tva, ttc:s.ttc+x.ttc,
+    immo:s.immo+x.tvaImmo, autres:s.autres+x.tvaAutres}), {ht:0,tva:0,ttc:0,immo:0,autres:0});
+  const tvaApresProrata = round2(tot.tva * DED_PRORATA / 100);
+  const nbAlertes = lignes.filter(x => x.alertes.length).length;
+  const nonPayees = docs.filter(d => docReste(d) > 0.005 && inPeriod(d.date_document)).length;
+
+  DED_ROWS_CSV = lignes.map((x,i) => [i+1, x.d.reference_externe || x.d.numero || '', dfr(x.d.date_document),
+    docNom(x.d), docIf(x.d), docIce(x.d), designationDoc(x.d), x.ht.toFixed(2),
+    tauxDoc(x.d).join(' / '), x.tva.toFixed(2), x.ttc.toFixed(2), mpCode(x.mode),
+    x.datePaiement ? dfr(x.datePaiement) : '',
+    x.nature === 'immo' ? 'Immobilisation' : (x.nature === 'mixte' ? 'Mixte' : 'Autres charges'),
+    x.alertes.join(' • ')]);
+
+  const body = lignes.map((x,i) =>
+    '<tr' + (x.alertes.length ? ' class="declAlerte"' : '') + '><td>' + (i+1) + '</td><td>' +
+    esc(x.d.reference_externe || x.d.numero || '') + '</td><td>' + dfr(x.d.date_document) +
+    '</td><td style="white-space:normal;min-width:170px"><b>' + esc(docNom(x.d)) + '</b>' +
+    (x.signe < 0 ? ' <span class="badge">Avoir</span>' : '') + '</td><td>' + esc(docIf(x.d)) +
+    '</td><td>' + esc(docIce(x.d)) + '</td><td style="white-space:normal;min-width:160px">' + esc(designationDoc(x.d)) +
+    '</td><td class="num">' + fmt(x.ht) + '</td><td class="num">' + esc(tauxLabel(x.d)) +
+    '</td><td class="num">' + fmt(x.tva) + '</td><td class="num">' + fmt(x.ttc) +
+    '</td><td class="num" title="' + esc(modeLabel(x.mode)) + '">' + esc(mpCode(x.mode)) +
+    '</td><td>' + (x.datePaiement ? dfr(x.datePaiement) : '') +
+    '</td><td>' + (x.nature === 'immo' ? 'Immobilisation' : (x.nature === 'mixte' ? 'Mixte' : 'Autres charges')) +
+    '</td><td style="white-space:normal;min-width:180px">' + esc(x.alertes.join(' • ')) + '</td></tr>');
+
+  const parTaux = {}, parFourn = {}, parMp = {};
+  lignes.forEach(x => {
+    const t = tauxLabel(x.d) || 'Sans taux';
+    if(!parTaux[t]) parTaux[t] = {n:0, ht:0, tva:0};
+    parTaux[t].n++; parTaux[t].ht += x.ht; parTaux[t].tva += x.tva;
+    const f = docNom(x.d);
+    if(!parFourn[f]) parFourn[f] = {nom:f, ice:docIce(x.d), n:0, ht:0, tva:0, ttc:0};
+    parFourn[f].n++; parFourn[f].ht += x.ht; parFourn[f].tva += x.tva; parFourn[f].ttc += x.ttc;
+    const m = x.mode || 'sans_mode';
+    if(!parMp[m]) parMp[m] = {n:0, ttc:0, tva:0};
+    parMp[m].n++; parMp[m].ttc += x.ttc; parMp[m].tva += x.tva;
+  });
+  const tauxDisponibles = [...new Set(docs.flatMap(d => tauxDoc(d)))].sort((a,b)=>b-a);
+
+  box.innerHTML =
+    '<h2>Déduction de TVA — Relevé de déduction</h2>' +
+    '<p class="small">Article 112 du Code Général des Impôts • <b>' + esc(declPeriodeLabel()) + '</b></p>' +
+    '<p class="small">Nom et prénom ou raison sociale : <b>' + esc(ent.raison) + '</b>' +
+    ' • N° d\'identification fiscale : <b>' + esc(ent.ifiscal || 'manquant dans compta_entreprise') + '</b>' +
+    (ent.ice ? ' • ICE ' + esc(ent.ice) : '') +
+    (nbNonValides ? ' • Documents achat non validés exclus : <b>' + nbNonValides + '</b>' : '') + '</p>' +
+    (DED_BASE === 'paiement'
+      ? '<p class="small">Base <b>paiement</b> (comme le modèle du comptable) : une facture entre dans le trimestre de son <b>date de paiement</b>, même si elle est datée du trimestre précédent. Paiement partiel = TVA proratisée, une ligne par paiement.</p>'
+      : '<div class="warn">Base <b>facture</b> : affichage de contrôle seulement. Pour le relevé officiel, revenir à la base paiement.</div>') +
+    trimestreButtons() +
+    '<div class="row noprint">' +
+    '<div><label>Base</label><select onchange="setDedBase(this.value)">' +
+    '<option value="paiement"' + (DED_BASE==='paiement'?' selected':'') + '>Paiement (relevé officiel)</option>' +
+    '<option value="facture"' + (DED_BASE==='facture'?' selected':'') + '>Facture (contrôle)</option></select></div>' +
+    '<div><label>Nature</label><select onchange="setDedNature(this.value)">' +
+    '<option value="">Toutes</option><option value="immo"' + (DED_NATURE==='immo'?' selected':'') + '>Immobilisations (34551)</option>' +
+    '<option value="autres"' + (DED_NATURE==='autres'?' selected':'') + '>Autres charges (34552)</option></select></div>' +
+    '<div><label>Taux TVA</label><select onchange="setDedTaux(this.value)"><option value="">Tous</option>' +
+    tauxDisponibles.map(t => '<option value="' + t + '"' + (String(DED_TAUX)===String(t)?' selected':'') + '>' + t + '%</option>').join('') +
+    '</select></div>' +
+    '<div><label>Prorata art. 104 (%)</label><input type="number" min="0" max="100" step="0.01" value="' + DED_PRORATA +
+    '" style="width:90px" onchange="setDedProrata(this.value)"></div>' +
+    '<div><button class="btnG" onclick="exportDeduction()">⬇ Export Excel (CSV)</button></div>' +
+    '<div><button class="btn2" onclick="window.print()">🖨 Imprimer</button></div></div>' +
+    kpiDecl([[lignes.length,'Lignes du relevé'],[fmt(tot.ht),'Total HT'],[fmt(tot.tva),'TVA déductible'],
+      [fmt(tot.ttc),'Total TTC'],[fmt(tot.immo),'TVA immo 34551'],[fmt(tot.autres),'TVA autres 34552'],
+      [fmt(tvaApresProrata),'Après prorata ' + DED_PRORATA + '%'],[nbAlertes,'Lignes en alerte']]) +
+    (nonPayees ? '<div class="warn">Factures d\'achat validées de la période non payées entièrement : <b>' + nonPayees +
+      '</b>. En base paiement, leur TVA n\'entrera dans la déduction qu\'au paiement.</div>' : '') +
+    '<div class="tableWrap"><table class="declTable"><thead><tr>' +
+    ['N° ordre','N° facture','Date facture','Nom du fournisseur','IF fournisseur','ICE Frs','Désignation des biens et services','Montant HT','Taux','Montant TVA','Montant TTC','MP','Date de paiement','Nature','Contrôle']
+      .map((h,i) => '<th' + ([7,8,9,10,11].includes(i) ? ' class="num"' : '') + '>' + h + '</th>').join('') +
+    '</tr></thead><tbody>' + (body.join('') || '<tr><td colspan="15" class="muted">Aucune facture d\'achat validée payée dans cette période.</td></tr>') +
+    '</tbody><tfoot><tr><td colspan="7">Total</td><td class="num">' + fmt(tot.ht) + '</td><td></td><td class="num">' + fmt(tot.tva) +
+    '</td><td class="num">' + fmt(tot.ttc) + '</td><td colspan="4"></td></tr>' +
+    '<tr><td colspan="9">Total de la TVA déductible après application du prorata visé à l\'article 104 du CGI (' + DED_PRORATA + ' %)</td>' +
+    '<td class="num">' + fmt(tvaApresProrata) + '</td><td colspan="5"></td></tr></tfoot></table></div>' +
+    '<p class="small">MP : 1 = Espèces • 2 = Chèque • 3 = Virement • 4 = Effet • 7 = Autre (carte incluse).</p>' +
+    recapDecl('Récapitulatif par taux', [['Taux'],['Lignes',1],['HT',1],['TVA déductible',1]],
+      Object.keys(parTaux).sort().map(t => '<tr><td>' + esc(t) + '</td><td class="num">' + parTaux[t].n +
+        '</td><td class="num">' + fmt(parTaux[t].ht) + '</td><td class="num">' + fmt(parTaux[t].tva) + '</td></tr>')) +
+    recapDecl('Récapitulatif par mode de paiement', [['MP'],['Mode'],['Lignes',1],['TTC',1],['TVA déductible',1]],
+      Object.keys(parMp).sort().map(m => '<tr><td>' + esc(mpCode(m)) + '</td><td>' + esc(modeLabel(m) || 'Sans mode') +
+        '</td><td class="num">' + parMp[m].n + '</td><td class="num">' + fmt(parMp[m].ttc) +
+        '</td><td class="num">' + fmt(parMp[m].tva) + '</td></tr>')) +
+    recapDecl('Récapitulatif par fournisseur', [['Fournisseur'],['ICE'],['Lignes',1],['HT',1],['TVA déductible',1],['TTC',1]],
+      Object.values(parFourn).sort((a,b)=>b.ht-a.ht).map(f =>
+        '<tr><td>' + esc(f.nom) + '</td><td>' + esc(f.ice) + '</td><td class="num">' + f.n +
+        '</td><td class="num">' + fmt(f.ht) + '</td><td class="num">' + fmt(f.tva) +
+        '</td><td class="num">' + fmt(f.ttc) + '</td></tr>')) +
+    '<div class="printOnly" style="margin-top:28px"><p>À ' + esc(ent.ville) + ', le ' +
+    new Date().toLocaleDateString('fr-FR') + '</p><p style="margin-top:36px">Cachet et signature</p></div>';
+}
+
+
 function renderDeclarations(){
   const docsFiltres=filteredDocuments();
   const docs=docsFiltres.filter(documentEstValide);
   const nbNonValides=docsFiltres.length-docs.length;
-  const ventes=docs.filter(isVente), achats=docs.filter(isAchat);
-  const tvaCol=ventes.reduce((s,d)=>s+documentSigne(d)*num(d.total_tva),0);
-  const splits=achats.map(tvaDocumentSplit);
-  const tvaImmo=splits.reduce((s,x)=>s+x.immo,0);
-  const tvaAutres=splits.reduce((s,x)=>s+x.autres,0);
-  const tvaDed=tvaImmo+tvaAutres;
-  const diff=Math.round((tvaCol-tvaDed)*100)/100;
-  const resultatLabel=diff>0.005 ? 'TVA à payer' : (diff<-0.005 ? 'Crédit de TVA' : 'TVA nette');
+  const ventes=docs.filter(isVente);
+  const tvaColFact=ventes.reduce((s,d)=>s+documentSigne(d)*num(d.total_tva),0);
+  // TVA collectée sur encaissement de la période (proratisée), toutes factures validées de l'exercice
+  let tvaColEnc=0;
+  docsDeclBase('vente').forEach(d=>{
+    const total=docTotal(d); if(total<=0) return;
+    const enc=paiementsDocPeriode(d).reduce((s,x)=>s+x.montant,0);
+    if(enc>0) tvaColEnc+=documentSigne(d)*num(d.total_tva)*Math.min(enc/total,1);
+  });
+  // TVA déductible sur paiement de la période (comme le relevé de déduction)
+  let tvaImmo=0, tvaAutres=0, nbLignesDed=0;
+  docsDeclBase('achat').forEach(d=>{
+    const total=docTotal(d); if(total<=0) return;
+    const split=tvaDocumentSplit(d);
+    paiementsDocPeriode(d).forEach(p=>{
+      const ratio=Math.min(p.montant/total,1);
+      tvaImmo+=split.immo*ratio; tvaAutres+=split.autres*ratio; nbLignesDed++;
+    });
+  });
+  tvaColEnc=round2(tvaColEnc); tvaImmo=round2(tvaImmo); tvaAutres=round2(tvaAutres);
+  const tvaDed=round2(tvaImmo+tvaAutres);
+  const diff=round2(tvaColEnc-tvaDed);
+  const resultatLabel=diff>0.005 ? 'TVA à payer (indicatif)' : (diff<-0.005 ? 'Crédit de TVA (indicatif)' : 'TVA nette (indicatif)');
   const ecs={}; filteredEcritures().forEach(e=>ecs[String(e.id)]=e);
   const salaireLines=filteredLines().filter(l=>{
     const c=byId('compta_comptes',l.compte_id);
@@ -2750,23 +3229,27 @@ function renderDeclarations(){
       '</td><td class="num">'+(num(l.debit)?fmt(l.debit):'')+'</td><td class="num">'+(num(l.credit)?fmt(l.credit):'')+'</td></tr>';
   });
   $('tab-declarations').innerHTML='<h2>Déclarations</h2>'+
-    '<p class="small">Seuls les documents <b>validés</b> sont comptés.'+
+    '<p class="small"><b>'+esc(declPeriodeLabel())+'</b> • Seuls les documents <b>validés</b> sont comptés.'+
     (nbNonValides ? ' Documents non validés exclus : <b>'+nbNonValides+'</b>.' : '')+'</p>'+
+    '<div class="warn">Deux bases différentes, à ne pas mélanger : la <b>facturation</b> suit la date de facture, '+
+    'l\'<b>encaissement / paiement</b> suit la date de paiement. Le relevé de déduction du comptable est en base paiement. '+
+    'La TVA nette ci-dessous est <b>indicative</b> tant que le régime TVA (encaissement ou débit) n\'est pas confirmé.</div>'+
     '<div class="grid2">'+
-    '<div class="card" style="margin:0"><span class="small">TVA collectée (ventes)</span><h3>'+fmt(tvaCol)+'</h3></div>'+
-    '<div class="card" style="margin:0"><span class="small">TVA déductible immobilisations (34551)</span><h3>'+fmt(tvaImmo)+'</h3></div>'+
-    '<div class="card" style="margin:0"><span class="small">TVA déductible autres charges (34552)</span><h3>'+fmt(tvaAutres)+'</h3></div>'+
-    '<div class="card" style="margin:0"><span class="small">TVA déductible totale</span><h3>'+fmt(tvaDed)+'</h3></div>'+
-    '<div class="card" style="margin:0"><span class="small">'+resultatLabel+'</span><h3>'+fmt(Math.abs(diff))+'</h3></div>'+
-    '<div class="card" style="margin:0"><span class="small">Documents validés vente / achat</span><h3>'+ventes.length+' / '+achats.length+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">TVA collectée — facturation</span><h3>'+fmt(tvaColFact)+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">TVA collectée — encaissement</span><h3>'+fmt(tvaColEnc)+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">TVA déductible immobilisations (34551) — paiement</span><h3>'+fmt(tvaImmo)+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">TVA déductible autres charges (34552) — paiement</span><h3>'+fmt(tvaAutres)+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">TVA déductible totale — paiement</span><h3>'+fmt(tvaDed)+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">'+resultatLabel+'<br>encaissement − déduction</span><h3>'+fmt(Math.abs(diff))+'</h3></div>'+
     '</div>'+
-    docsTable('État de vente clientèle', ventes)+
-    docsDetailTable('Détail des ventes', ventes, false)+
-    docsTable('Tableau de déduction', achats)+
-    docsDetailTable('Détail du tableau de déduction', achats, true)+
+    '<div class="row noprint" style="margin-top:12px">'+
+    '<div><button class="btn" onclick="showTab(\'etatventes\',document.querySelector(\'nav button[data-tab=etatventes]\'))">État des ventes ('+ventes.length+' factures période)</button></div>'+
+    '<div><button class="btn" onclick="showTab(\'deduction\',document.querySelector(\'nav button[data-tab=deduction]\'))">Déduction TVA ('+nbLignesDed+' lignes paiement)</button></div>'+
+    '</div>'+
     '<h3>État de salaire</h3><p class="muted">Lignes des comptes 617, 443 et 444 dans la période choisie.</p>'+
     table([['Date'],['Compte'],['Libellé'],['Débit',1],['Crédit',1]], salBody);
 }
+
 
 /* ===== Paiements ===== */
 let PAY_DOC_ID='';
@@ -3889,7 +4372,7 @@ function updateSyncPreview(){
 function renderAll(){
   if(!SESSION) return;
   renderCards(); renderDashboard(); renderJournal(); renderGrandLivre(); renderLettrage();
-  renderBalance(); renderPlan(); renderTiers(); renderDeclarations(); updateDocumentsList(); updatePaiementsList(); updateSyncPreview();
+  renderBalance(); renderPlan(); renderTiers(); renderDeclarations(); renderEtatVentes(); renderDeductionTVA(); updateDocumentsList(); updatePaiementsList(); updateSyncPreview();
 }
 window.addEventListener('load', async ()=>{
   $('sbUrl').value = localStorage.getItem('compta_officiel_sb_url') || '';
