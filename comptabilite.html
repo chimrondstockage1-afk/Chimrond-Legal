@@ -3281,30 +3281,38 @@ async function gestionGet(table, query){
   if(!r.ok) throw new Error(table + ' : ' + ((j && (j.message || j.hint || j.details)) || ('Erreur ' + r.status)));
   return Array.isArray(j) ? j : [];
 }
+
+async function gestionGetFlexible(table, columns, order){
+  let cols = columns.slice();
+  let ord = order;
+  for(let attempt=0; attempt<columns.length+3; attempt++){
+    try{
+      return await gestionGet(table, 'select=' + cols.join(',') + '&order=' + ord + '.asc&limit=10000');
+    }catch(e){
+      const txt = String(e.message || '');
+      const m = txt.match(/column\s+[A-Za-z0-9_]+\.([A-Za-z0-9_]+)\s+does not exist/i)
+        || txt.match(/'([A-Za-z0-9_]+)' column/i)
+        || txt.match(/column "([A-Za-z0-9_]+)" does not exist/i);
+      if(!m) throw e;
+      const bad = m[1];
+      let changed = false;
+      if(cols.includes(bad)){ cols = cols.filter(c=>c !== bad); changed = true; }
+      if(ord === bad){ ord = 'id'; changed = true; }
+      if(!changed) throw e;
+    }
+  }
+  throw new Error(table + ' : impossible de déterminer les colonnes.');
+}
 async function loadSyncPreview(btn){
   if(btn){ btn.disabled = true; btn.textContent = 'Chargement Gestion...'; }
   msg('syncMsg','','ok');
   try{
-    let fournisseurs;
-    try{
-      fournisseurs = await gestionGet('fournisseurs',
-        'select=id,code,nom,ice,ville,adresse,telephone,whats,email,contact,delai,rib,stat,note&order=nom.asc&limit=10000');
-    }catch(e1){
-      fournisseurs = await gestionGet('fournisseurs','select=*&order=nom.asc&limit=10000');
-    }
-    let cheques;
-    try{
-      cheques = await gestionGet('cheques_fournisseurs',
-        'select=id,client,client_id,numero_cheque,banque,montant,date_echeance,date_depot,statut,date_statut,note_impaye&order=date_echeance.asc&limit=10000');
-    }catch(e1){
-      try{
-        cheques = await gestionGet('cheques_fournisseurs',
-          'select=id,client,client_id,numero_cheque,banque,montant,date_echeance,statut,date_statut,note_impaye&order=date_echeance.asc&limit=10000');
-      }catch(e2){
-        cheques = await gestionGet('cheques_fournisseurs',
-          'select=id,client,client_id,numero_cheque,banque,montant,date_echeance,statut,date_statut&order=date_echeance.asc&limit=10000');
-      }
-    }
+    const fournisseurs = await gestionGetFlexible('fournisseurs',
+      ['id','code','nom','ice','ville','adresse','telephone','whats','email','contact','delai','rib','stat','note'],
+      'nom');
+    const cheques = await gestionGetFlexible('cheques_fournisseurs',
+      ['id','client','fournisseur','nom_fournisseur','nom','client_id','fournisseur_id','numero_cheque','banque','montant','date_echeance','date_depot','statut','date_statut','note_impaye','created_at'],
+      'date_echeance');
     SYNC_GESTION = {fournisseurs:fournisseurs, cheques:cheques, loadedAt:new Date()};
     updateSyncPreview();
     msg('syncMsg','Preview chargée : ' + fournisseurs.length + ' fournisseur(s), ' + cheques.length + ' chèque(s) fournisseur. Aucune écriture faite.','ok');
@@ -3429,7 +3437,9 @@ function updateSyncPreview(){
 
   const chequeRows = cheques.map(c=>{
     const statut = syncNormStatut(c.statut);
-    const f = (c.client_id && fournById.get(String(c.client_id))) || fournByNom.get(journalNorm(c.client)) || null;
+    const sourceFournId = c.client_id || c.fournisseur_id || '';
+    const sourceFournNom = c.client || c.fournisseur || c.nom_fournisseur || c.nom || '';
+    const f = (sourceFournId && fournById.get(String(sourceFournId))) || fournByNom.get(journalNorm(sourceFournNom)) || null;
     const paiement = ctx.paiementBySource.get('cheques_fournisseurs|' + String(c.id));
     let label, bg, color, priorite;
     if(!f){
@@ -3447,7 +3457,7 @@ function updateSyncPreview(){
     }else{
       label = 'Statut inconnu'; bg = '#fee2e2'; color = '#7f1d1d'; priorite = 0;
     }
-    return {c:c, f:f, statut:statut, label:label, bg:bg, color:color, priorite:priorite};
+    return {c:c, f:f, sourceNom:sourceFournNom, statut:statut, label:label, bg:bg, color:color, priorite:priorite};
   }).sort((a,b)=>a.priorite - b.priorite
     || String(b.c.date_echeance || '').localeCompare(String(a.c.date_echeance || '')));
 
@@ -3493,7 +3503,7 @@ function updateSyncPreview(){
       [['Fournisseur'],['N° chèque'],['Banque'],['Échéance'],['Dépôt'],['Date statut'],['Montant',1],['Statut Gestion'],['État sync']],
       shown.map(x=>{
         const c = x.c;
-        return '<tr><td><b>' + esc(x.f ? (x.f.nom || '') : (c.client || '')) + '</b>' +
+        return '<tr><td><b>' + esc(x.f ? (x.f.nom || '') : (x.sourceNom || '')) + '</b>' +
           (x.f && x.f.code ? '<div class="small">' + esc(x.f.code) + '</div>' : '') +
           '</td><td>' + esc(c.numero_cheque || '') + '</td><td>' + esc(c.banque || '') +
           '</td><td>' + dfr(c.date_echeance) + '</td><td>' + dfr(c.date_depot) +
