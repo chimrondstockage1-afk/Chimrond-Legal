@@ -3356,43 +3356,181 @@ function syncContext(){
     tiersBySource:tiersBySource, tiersByCompteCode:tiersByCompteCode,
     paiementBySource:paiementBySource, sourceCols:sourceCols};
 }
+
+function syncCodeOfficielFournisseur(code){
+  const m = /^4411(\d{3,4})$/.exec(String(code || '').trim());
+  return m ? '4411' + m[1].padStart(4,'0') : '';
+}
 function syncFournisseurEtat(f, ctx, codeCounts){
   const code = String(f.code || '').trim();
+  const codeOfficiel = syncCodeOfficielFournisseur(code);
   const nom = String(f.nom || '').trim();
   const details = [];
   if(!nom) details.push('Nom manquant');
-  if(!isCompteTiersCode(code,'4411')) details.push('Code non 4411xxxx');
-  if(code && codeCounts.get(code) > 1) details.push('Code en double dans Gestion');
+  if(!codeOfficiel) details.push('Code non 4411xxx / 4411xxxx');
+  if(codeOfficiel && codeCounts.get(codeOfficiel) > 1) details.push('Code en double dans Gestion');
+  if(codeOfficiel && codeOfficiel !== code) details.push('Officiel : ' + codeOfficiel);
   if(!String(f.ice || '').trim()) details.push('ICE manquant');
-  const probleme = details.some(d=>d !== 'ICE manquant');
+  const probleme = details.some(d=>d !== 'ICE manquant' && !d.startsWith('Officiel :'));
   const lie = ctx.tiersBySource.get('fournisseurs|' + String(f.id));
   if(lie){
-    const codeOfficiel = compteCodeOf(lie.compte_fournisseur_id) || String(lie.source_code || '');
-    if(codeOfficiel && codeOfficiel !== code) details.push('Compte officiel ' + codeOfficiel);
-    return {label:'Déjà lié', bg:'#dcfce7', color:'#14532d', probleme:probleme, detail:details.join(' • ')};
+    const codeLie = compteCodeOf(lie.compte_fournisseur_id) || '';
+    if(codeLie && codeOfficiel && codeLie !== codeOfficiel) details.push('Compte officiel actuel ' + codeLie);
+    return {label:'Déjà lié', bg:'#dcfce7', color:'#14532d', probleme:probleme, detail:details.join(' • '), codeOfficiel:codeOfficiel};
   }
-  const tiersCode = code ? ctx.tiersByCompteCode.get(code) : null;
+  const tiersCode = codeOfficiel ? ctx.tiersByCompteCode.get(codeOfficiel) : null;
   if(tiersCode){
     if(journalNorm(tiersCode.nom) !== journalNorm(nom)) details.push('Nom officiel : ' + (tiersCode.nom || ''));
-    return {label:'Existe officiel, à lier', bg:'#dbeafe', color:'#1e3a8a', probleme:probleme, detail:details.join(' • ')};
+    return {label:'Existe officiel, à lier', bg:'#dbeafe', color:'#1e3a8a', probleme:probleme, detail:details.join(' • '), codeOfficiel:codeOfficiel};
   }
-  const compte = code ? ctx.compteByCode.get(code) : null;
+  const compte = codeOfficiel ? ctx.compteByCode.get(codeOfficiel) : null;
   if(compte){
     if(journalNorm(compte.libelle) !== journalNorm(nom)) details.push('Libellé compte : ' + (compte.libelle || ''));
-    return {label:'Compte existe, tiers à créer', bg:'#fef3c7', color:'#92400e', probleme:probleme, detail:details.join(' • ')};
+    return {label:'Compte existe, tiers à créer', bg:'#fef3c7', color:'#92400e', probleme:probleme, detail:details.join(' • '), codeOfficiel:codeOfficiel};
   }
   if(journalNorm(f.stat) === 'archive') details.push('Archivé dans Gestion');
   return {label:probleme ? 'À corriger' : 'Nouveau', bg:probleme ? '#fee2e2' : '#eef2f7',
-    color:probleme ? '#7f1d1d' : '#0f3b5e', probleme:probleme, detail:details.join(' • ')};
+    color:probleme ? '#7f1d1d' : '#0f3b5e', probleme:probleme, detail:details.join(' • '), codeOfficiel:codeOfficiel};
 }
+
+function syncFournisseursExclus(){
+  try{ return new Set(JSON.parse(localStorage.getItem('sync_fournisseurs_exclus') || '[]').map(String)); }
+  catch(e){ return new Set(); }
+}
+function saveSyncFournisseursExclus(){
+  const exclus = [];
+  document.querySelectorAll('.syncFournCheck').forEach(cb=>{ if(!cb.checked) exclus.push(String(cb.value)); });
+  localStorage.setItem('sync_fournisseurs_exclus', JSON.stringify(exclus));
+}
+async function importSyncFournisseurs(btn){
+  if(!SYNC_GESTION || !SYNC_GESTION.fournisseurs || !SYNC_GESTION.fournisseurs.length){
+    msg('syncMsg','Chargez d’abord la preview Gestion.','err');
+    return;
+  }
+  const tousFournisseurs = SYNC_GESTION.fournisseurs;
+  const checks = [...document.querySelectorAll('.syncFournCheck')];
+  let fournisseurs = tousFournisseurs;
+  let nbExclus = 0;
+  if(checks.length){
+    const selected = new Set(checks.filter(cb=>cb.checked).map(cb=>String(cb.value)));
+    fournisseurs = tousFournisseurs.filter(f=>selected.has(String(f.id)));
+    nbExclus = tousFournisseurs.length - fournisseurs.length;
+    saveSyncFournisseursExclus();
+  }
+  if(!fournisseurs.length){
+    msg('syncMsg','Aucun fournisseur coché pour l’import officiel.','err');
+    return;
+  }
+  if(!confirm('Importer / mettre à jour ' + fournisseurs.length + ' fournisseur(s) coché(s) dans la comptabilité officielle ?'
+    + (nbExclus ? '\n' + nbExclus + ' fournisseur(s) décoché(s) seront exclus.' : '')
+    + '\n\nLes chèques ne seront pas importés dans cette étape.')){
+    return;
+  }
+  if(btn){ btn.disabled = true; btn.textContent = 'Import fournisseurs...'; }
+  let crees = 0, maj = 0, ignores = 0;
+  const erreurs = [];
+  try{
+    const ctx = syncContext();
+    if(!ctx.sourceCols) throw new Error('Colonnes source non détectées. Exécutez le SQL source dans Supabase officiel, puis rechargez la page.');
+    const parent = rows('compta_comptes').find(c=>String(c.code) === '4411') || null;
+    for(const f of fournisseurs){
+      const codeGestion = String(f.code || '').trim();
+      const codeOfficiel = syncCodeOfficielFournisseur(codeGestion);
+      const nom = String(f.nom || '').trim();
+      if(!nom || !codeOfficiel){
+        ignores++;
+        erreurs.push((nom || codeGestion || 'Fournisseur') + ' : nom ou code invalide');
+        continue;
+      }
+      try{
+        let tiers = ctx.tiersBySource.get('fournisseurs|' + String(f.id))
+          || ctx.tiersByCompteCode.get(codeOfficiel)
+          || rows('compta_tiers').find(t=>String(t.source_code || '') === codeGestion || String(t.source_code || '') === codeOfficiel)
+          || null;
+        let compte = ctx.compteByCode.get(codeOfficiel) || null;
+        if(compte){
+          const autre = rows('compta_tiers').find(t=>String(t.compte_fournisseur_id || '') === String(compte.id)
+            && (!tiers || String(t.id) !== String(tiers.id)));
+          if(autre) throw new Error('compte ' + codeOfficiel + ' déjà lié à ' + (autre.nom || 'un autre tiers'));
+          if(journalNorm(compte.libelle) !== journalNorm(nom) || compte.est_compte_tiers !== true || compte.actif === false){
+            const resC = await apiWrite('PATCH','compta_comptes',
+              {libelle:nom, est_compte_tiers:true, actif:true},
+              'id=eq.' + encodeURIComponent(compte.id));
+            compte = (Array.isArray(resC) ? resC[0] : resC) || compte;
+            ctx.compteByCode.set(codeOfficiel, compte);
+          }
+        }else{
+          const resC = await apiWrite('POST','compta_comptes',{
+            code:codeOfficiel,
+            libelle:nom,
+            classe:parent && parent.classe ? parent.classe : 4,
+            type:parent ? (parent.type || null) : null,
+            est_compte_tiers:true,
+            actif:true
+          });
+          compte = Array.isArray(resC) ? resC[0] : resC;
+          if(!compte || !compte.id) throw new Error('compte ' + codeOfficiel + ' créé sans id retourné');
+          DATA['compta_comptes'] = rows('compta_comptes').concat([compte]);
+          ctx.compteByCode.set(codeOfficiel, compte);
+        }
+        const delai = parseInt(f.delai,10);
+        const payload = {
+          type:tiers && tiers.type === 'client' ? 'client_fournisseur'
+            : (tiers && tiers.type === 'client_fournisseur' ? 'client_fournisseur' : 'fournisseur'),
+          nom:nom,
+          ice:String(f.ice || '').trim() || null,
+          adresse:String(f.adresse || '').trim() || null,
+          ville:String(f.ville || '').trim() || null,
+          telephone:String(f.whats || f.telephone || '').trim() || null,
+          email:String(f.email || '').trim() || null,
+          delai_paiement_jours:isNaN(delai) ? 30 : delai,
+          compte_fournisseur_id:compte.id,
+          actif:journalNorm(f.stat) !== 'archive',
+          source_system:'gestion',
+          source_table:'fournisseurs',
+          source_id:String(f.id),
+          source_code:codeGestion
+        };
+        if(tiers){
+          const resT = await apiWrite('PATCH','compta_tiers',payload,'id=eq.' + encodeURIComponent(tiers.id));
+          const updated = (Array.isArray(resT) ? resT[0] : resT) || Object.assign({},tiers,payload);
+          Object.assign(tiers, updated);
+          maj++;
+        }else{
+          const resT = await apiWrite('POST','compta_tiers',payload);
+          tiers = Array.isArray(resT) ? resT[0] : resT;
+          if(!tiers || !tiers.id) throw new Error('tiers créé sans id retourné');
+          DATA['compta_tiers'] = rows('compta_tiers').concat([tiers]);
+          crees++;
+        }
+        ctx.tiersBySource.set('fournisseurs|' + String(f.id), tiers);
+        ctx.tiersByCompteCode.set(codeOfficiel, tiers);
+      }catch(e){
+        erreurs.push(nom + ' (' + codeGestion + ') : ' + e.message);
+      }
+    }
+    await loadAll();
+    showTab('sync', document.querySelector('nav button[data-tab="sync"]'));
+    const resume = 'Fournisseurs : ' + crees + ' créé(s), ' + maj + ' mis à jour / lié(s)'
+      + (nbExclus ? ', ' + nbExclus + ' exclu(s) de l’import' : '')
+      + (ignores ? ', ' + ignores + ' ignoré(s)' : '')
+      + '. Chèques non importés.';
+    if(erreurs.length) msg('syncMsg',resume + ' Erreurs : ' + erreurs.join(' • '),'err');
+    else msg('syncMsg',resume,'ok');
+  }catch(e){
+    msg('syncMsg',e.message,'err');
+    if(btn){ btn.disabled = false; btn.textContent = 'Importer / mettre à jour les fournisseurs'; }
+  }
+}
+
 function renderSync(){
   const box = $('tab-sync');
   if(!box) return;
   if($('gSbUrl')){ updateSyncPreview(); return; }
   box.innerHTML =
     '<h2>Sync Gestion → Officiel</h2>' +
-    '<p class="muted">Fournisseurs et chèques fournisseurs. Cette étape est en lecture seule : elle ne crée ni tiers, ni compte, ni paiement.</p>' +
-    '<div class="warn">Règle validée : tous les fournisseurs Gestion sont officiels. Le code <b>4411xxxx</b> est repris tel quel. Un chèque fournisseur ne devient paiement officiel que lorsqu\'il est <b>Payé</b> dans Gestion.</div>' +
+    '<p class="muted">Fournisseurs et chèques fournisseurs. La preview est en lecture seule. L’import fournisseurs est séparé et ne crée aucun paiement.</p>' +
+    '<div class="warn">Cochez uniquement les fournisseurs <b>officiels</b>. Les décochés sont exclus de l’import et mémorisés sur ce téléphone. Le code fournisseur est en <b>4411xxxx</b> (8 chiffres). Un chèque fournisseur ne devient paiement officiel que lorsqu\'il est <b>Payé</b> dans Gestion.</div>' +
     '<div id="syncMsg"></div>' +
     '<div class="grid2">' +
       '<div class="full"><label>URL Supabase Gestion</label><input id="gSbUrl" style="width:100%" placeholder="https://xxxx.supabase.co" autocomplete="off" value="' + esc(localStorage.getItem('gestion_sb_url') || '') + '"></div>' +
@@ -3415,10 +3553,11 @@ function updateSyncPreview(){
   }
   const fournisseurs = SYNC_GESTION.fournisseurs || [];
   const cheques = SYNC_GESTION.cheques || [];
+  const exclusF = syncFournisseursExclus();
   const ctx = syncContext();
   const codeCounts = new Map();
   fournisseurs.forEach(f=>{
-    const code = String(f.code || '').trim();
+    const code = syncCodeOfficielFournisseur(f.code) || String(f.code || '').trim();
     if(code) codeCounts.set(code, (codeCounts.get(code) || 0) + 1);
   });
   const fournById = new Map();
@@ -3448,6 +3587,8 @@ function updateSyncPreview(){
       label = 'Déjà importé'; bg = '#dcfce7'; color = '#14532d'; priorite = 4;
     }else if(paiement && statut !== 'Paye'){
       label = 'Alerte : importé mais statut ' + statut; bg = '#fee2e2'; color = '#7f1d1d'; priorite = 0;
+    }else if(f && exclusF.has(String(f.id))){
+      label = 'Fournisseur exclu'; bg = '#e5e7eb'; color = '#374151'; priorite = 3;
     }else if(statut === 'Paye'){
       label = 'À importer'; bg = '#dbeafe'; color = '#1e3a8a'; priorite = 1;
     }else if(statut === 'En attente'){
@@ -3479,20 +3620,27 @@ function updateSyncPreview(){
       '<div><span>Déjà liés</span><b>' + nbLies + '</b></div>' +
       '<div><span>Problèmes code/nom</span><b>' + nbProblemesF + '</b></div>' +
       '<div><span>ICE manquant</span><b>' + nbIceManquant + '</b></div>' +
+      '<div><span>Exclus de l’import</span><b>' + fournisseurs.filter(f=>exclusF.has(String(f.id))).length + '</b></div>' +
       '<div><span>Chèques Payés à importer</span><b>' + nbAImporter + ' • ' + fmt(totalAImporter) + '</b></div>' +
       '<div><span>Chèques En attente</span><b>' + fmt(totalAttente) + '</b></div>' +
       '<div><span>Chèques Impayés</span><b>' + fmt(totalImpaye) + '</b></div>' +
     '</div>' +
-    (nbAlertes ? '<div class="err">' + nbAlertes + ' chèque(s) en alerte : fournisseur introuvable, statut inconnu, ou déjà importé puis statut changé dans Gestion.</div>' : '');
+    (nbAlertes ? '<div class="err">' + nbAlertes + ' chèque(s) en alerte : fournisseur introuvable, statut inconnu, ou déjà importé puis statut changé dans Gestion.</div>' : '') +
+    '<div class="row noprint" style="margin:12px 0">' +
+      '<button class="btnG" onclick="importSyncFournisseurs(this)" style="flex:1;padding:13px">Importer / mettre à jour les fournisseurs</button>' +
+    '</div>' +
+    '<p class="small">Décochez les fournisseurs non officiels avant l’import. Ce bouton crée ou met à jour uniquement les fournisseurs cochés et leurs comptes 4411xxxx. Il n’importe aucun chèque.</p>';
 
-  html += '<h3>Fournisseurs Gestion</h3>' + table(
-    [['Code'],['Nom'],['ICE'],['Ville'],['Statut'],['État officiel']],
+  html += '<h3>Fournisseurs Gestion</h3>' +
+    '<p class="small">Coché = officiel à importer. Décoché = exclu, choix mémorisé sur ce téléphone.</p>' + table(
+    [['Officiel'],['Code'],['Nom'],['ICE'],['Ville'],['Statut'],['État officiel']],
     fournisseurs.map((f,i)=>{
       const e = etatsF[i];
-      return '<tr><td><b>' + esc(f.code || '') + '</b></td><td><b>' + esc(f.nom || '') + '</b>' +
+      const exclu = exclusF.has(String(f.id));
+      return '<tr><td style="text-align:center"><input type="checkbox" class="syncFournCheck" value="' + esc(f.id) + '"' + (exclu ? '' : ' checked') + ' onchange="saveSyncFournisseursExclus()" style="width:22px;height:22px"></td><td><b>' + esc(f.code || '') + '</b>' + (e.codeOfficiel && e.codeOfficiel !== String(f.code || '').trim() ? '<div class="small">→ ' + esc(e.codeOfficiel) + '</div>' : '') + '</td><td><b>' + esc(f.nom || '') + '</b>' +
         (f.telephone || f.whats ? '<div class="small">' + esc(f.whats || f.telephone || '') + '</div>' : '') +
         '</td><td>' + esc(f.ice || '') + '</td><td>' + esc(f.ville || '') + '</td><td>' + esc(f.stat || '') +
-        '</td><td>' + syncBadge(e.label,e.bg,e.color) +
+        '</td><td>' + syncBadge(exclu ? 'Exclu de l’import' : e.label, exclu ? '#e5e7eb' : e.bg, exclu ? '#374151' : e.color) +
         (e.detail ? '<div class="small">' + esc(e.detail) + '</div>' : '') + '</td></tr>';
     }));
 
