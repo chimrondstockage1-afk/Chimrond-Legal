@@ -1,6 +1,27 @@
 <!DOCTYPE html>
 <html lang="fr">
-<head>
+<head><style>
+@font-face {
+  font-family: "Optimistic";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("/fonts/OptimisticAI_VF_Optimized.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Optimistic Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/OptimisticMono_W_TextRegular.woff2") format("woff2");
+}
+:where(html) {
+  font-family: "Optimistic", system-ui, sans-serif;
+}
+:where(code, pre, kbd, samp) {
+  font-family: "Optimistic Mono", ui-monospace, monospace;
+}
+</style>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CHIMROND SARL — Comptabilité Officielle</title>
@@ -128,6 +149,7 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
       <button data-tab="balance" onclick="showTab('balance',this)">Balance</button>
       <button data-tab="plan" onclick="showTab('plan',this)">Plan Comptable</button>
       <button data-tab="tiers" onclick="showTab('tiers',this)">Tiers</button>
+      <button data-tab="sync" onclick="showTab('sync',this)">Sync Gestion</button>
       <button data-tab="declarations" onclick="showTab('declarations',this)">Déclarations</button>
       <button onclick="window.print()">🖨 Imprimer</button>
     </nav>
@@ -152,6 +174,7 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
     <section id="tab-balance" class="tab card hidden"></section>
     <section id="tab-plan" class="tab card hidden"></section>
     <section id="tab-tiers" class="tab card hidden"></section>
+    <section id="tab-sync" class="tab card hidden"></section>
     <section id="tab-declarations" class="tab card hidden"></section>
   </div>
 </main>
@@ -165,7 +188,7 @@ const TABLES = [
   ['compta_paiements','date_paiement'],['compta_paiement_allocations','id'],
   ['compta_ecritures','date_ecriture'],['compta_ecriture_lignes','id'],['compta_stock_mouvements','date_mouvement']
 ];
-let DATA = {}, ERRORS = {}, SESSION = null;
+let DATA = {}, ERRORS = {}, SESSION = null, SYNC_GESTION = null;
 
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -239,7 +262,7 @@ async function refreshSession(){
   }catch(e){ return false; }
 }
 function logout(){
-  SESSION = null; DATA = {}; ERRORS = {};
+  SESSION = null; DATA = {}; ERRORS = {}; SYNC_GESTION = null;
   localStorage.removeItem('compta_officiel_session');
   $('app').classList.add('hidden'); $('loginCard').classList.remove('hidden');
   $('btnLogout').style.display = 'none'; $('btnReload').style.display = 'none';
@@ -278,6 +301,7 @@ async function loadAll(){
   renderSaisie();
   renderDocuments();
   renderPaiements();
+  renderSync();
   const nbErr = Object.keys(ERRORS).length;
   setSync((nbErr ? 'Connecté avec ' + nbErr + ' table(s) en erreur • ' : 'En ligne • ') +
     new Date().toLocaleString('fr-FR') + ' • ' + (SESSION.email || ''));
@@ -3225,10 +3249,265 @@ async function deleteCompte(id){
     msg('appMsg','Compte supprimé.','ok');
   }catch(e){ msg('appMsg',e.message,'err'); }
 }
+
+function gestionConfig(){
+  return {
+    url: (($('gSbUrl') && $('gSbUrl').value) || localStorage.getItem('gestion_sb_url') || '').trim().replace(/\/+$/,''),
+    key: (($('gSbKey') && $('gSbKey').value) || localStorage.getItem('gestion_sb_key') || '').trim()
+  };
+}
+function saveGestionConfig(){
+  const c = gestionConfig();
+  if(c.url) localStorage.setItem('gestion_sb_url', c.url);
+  if(c.key) localStorage.setItem('gestion_sb_key', c.key);
+  return c;
+}
+function oublierGestion(){
+  localStorage.removeItem('gestion_sb_url');
+  localStorage.removeItem('gestion_sb_key');
+  SYNC_GESTION = null;
+  if($('gSbUrl')) $('gSbUrl').value = '';
+  if($('gSbKey')) $('gSbKey').value = '';
+  updateSyncPreview();
+  msg('syncMsg','Connexion Gestion oubliée sur ce téléphone.','ok');
+}
+async function gestionGet(table, query){
+  const c = saveGestionConfig();
+  if(!c.url || !c.key) throw new Error('Entrez URL Supabase Gestion et la clé anon Gestion.');
+  const r = await fetch(c.url + '/rest/v1/' + table + '?' + query, {
+    headers:{'apikey':c.key,'Authorization':'Bearer ' + c.key}
+  });
+  const j = await r.json().catch(()=>[]);
+  if(!r.ok) throw new Error(table + ' : ' + ((j && (j.message || j.hint || j.details)) || ('Erreur ' + r.status)));
+  return Array.isArray(j) ? j : [];
+}
+async function loadSyncPreview(btn){
+  if(btn){ btn.disabled = true; btn.textContent = 'Chargement Gestion...'; }
+  msg('syncMsg','','ok');
+  try{
+    let fournisseurs;
+    try{
+      fournisseurs = await gestionGet('fournisseurs',
+        'select=id,code,nom,ice,ville,adresse,telephone,whats,email,contact,delai,rib,stat,note&order=nom.asc&limit=10000');
+    }catch(e1){
+      fournisseurs = await gestionGet('fournisseurs','select=*&order=nom.asc&limit=10000');
+    }
+    let cheques;
+    try{
+      cheques = await gestionGet('cheques_fournisseurs',
+        'select=id,client,client_id,numero_cheque,banque,montant,date_echeance,date_depot,statut,date_statut,note_impaye&order=date_echeance.asc&limit=10000');
+    }catch(e1){
+      try{
+        cheques = await gestionGet('cheques_fournisseurs',
+          'select=id,client,client_id,numero_cheque,banque,montant,date_echeance,statut,date_statut,note_impaye&order=date_echeance.asc&limit=10000');
+      }catch(e2){
+        cheques = await gestionGet('cheques_fournisseurs',
+          'select=id,client,client_id,numero_cheque,banque,montant,date_echeance,statut,date_statut&order=date_echeance.asc&limit=10000');
+      }
+    }
+    SYNC_GESTION = {fournisseurs:fournisseurs, cheques:cheques, loadedAt:new Date()};
+    updateSyncPreview();
+    msg('syncMsg','Preview chargée : ' + fournisseurs.length + ' fournisseur(s), ' + cheques.length + ' chèque(s) fournisseur. Aucune écriture faite.','ok');
+  }catch(e){
+    msg('syncMsg',e.message,'err');
+  }finally{
+    if(btn){ btn.disabled = false; btn.textContent = 'Charger la preview Gestion'; }
+  }
+}
+function syncNormStatut(v){
+  let s = journalNorm(v || 'En attente').replace(/\s+/g,' ');
+  if(s === 'encaisse' || s === 'paye' || s === 'payee') return 'Paye';
+  if(s === 'impaye' || s === 'impayee') return 'Impaye';
+  if(s === 'annule' || s === 'annulee') return 'Annule';
+  if(s === 'en attente' || s === 'attente' || s === '') return 'En attente';
+  return String(v || '');
+}
+function syncBadge(txt, bg, color){
+  return '<span class="badge" style="background:' + bg + ';color:' + color + '">' + esc(txt) + '</span>';
+}
+function syncContext(){
+  const tiers = rows('compta_tiers');
+  const comptes = rows('compta_comptes');
+  const paiements = rows('compta_paiements');
+  const compteByCode = new Map();
+  comptes.forEach(c=>{ if(c.code) compteByCode.set(String(c.code), c); });
+  const tiersBySource = new Map();
+  const tiersByCompteCode = new Map();
+  tiers.forEach(t=>{
+    if(t.source_table && t.source_id) tiersBySource.set(String(t.source_table) + '|' + String(t.source_id), t);
+    const code = compteCodeOf(t.compte_fournisseur_id) || String(t.source_code || '');
+    if(code) tiersByCompteCode.set(String(code), t);
+  });
+  const paiementBySource = new Map();
+  paiements.forEach(p=>{
+    if(p.source_table && p.source_id) paiementBySource.set(String(p.source_table) + '|' + String(p.source_id), p);
+  });
+  const sourceCols = tiers.some(t=>Object.prototype.hasOwnProperty.call(t,'source_id'))
+    || paiements.some(p=>Object.prototype.hasOwnProperty.call(p,'source_id'));
+  return {tiers:tiers, comptes:comptes, paiements:paiements, compteByCode:compteByCode,
+    tiersBySource:tiersBySource, tiersByCompteCode:tiersByCompteCode,
+    paiementBySource:paiementBySource, sourceCols:sourceCols};
+}
+function syncFournisseurEtat(f, ctx, codeCounts){
+  const code = String(f.code || '').trim();
+  const nom = String(f.nom || '').trim();
+  const details = [];
+  if(!nom) details.push('Nom manquant');
+  if(!isCompteTiersCode(code,'4411')) details.push('Code non 4411xxxx');
+  if(code && codeCounts.get(code) > 1) details.push('Code en double dans Gestion');
+  if(!String(f.ice || '').trim()) details.push('ICE manquant');
+  const probleme = details.some(d=>d !== 'ICE manquant');
+  const lie = ctx.tiersBySource.get('fournisseurs|' + String(f.id));
+  if(lie){
+    const codeOfficiel = compteCodeOf(lie.compte_fournisseur_id) || String(lie.source_code || '');
+    if(codeOfficiel && codeOfficiel !== code) details.push('Compte officiel ' + codeOfficiel);
+    return {label:'Déjà lié', bg:'#dcfce7', color:'#14532d', probleme:probleme, detail:details.join(' • ')};
+  }
+  const tiersCode = code ? ctx.tiersByCompteCode.get(code) : null;
+  if(tiersCode){
+    if(journalNorm(tiersCode.nom) !== journalNorm(nom)) details.push('Nom officiel : ' + (tiersCode.nom || ''));
+    return {label:'Existe officiel, à lier', bg:'#dbeafe', color:'#1e3a8a', probleme:probleme, detail:details.join(' • ')};
+  }
+  const compte = code ? ctx.compteByCode.get(code) : null;
+  if(compte){
+    if(journalNorm(compte.libelle) !== journalNorm(nom)) details.push('Libellé compte : ' + (compte.libelle || ''));
+    return {label:'Compte existe, tiers à créer', bg:'#fef3c7', color:'#92400e', probleme:probleme, detail:details.join(' • ')};
+  }
+  if(journalNorm(f.stat) === 'archive') details.push('Archivé dans Gestion');
+  return {label:probleme ? 'À corriger' : 'Nouveau', bg:probleme ? '#fee2e2' : '#eef2f7',
+    color:probleme ? '#7f1d1d' : '#0f3b5e', probleme:probleme, detail:details.join(' • ')};
+}
+function renderSync(){
+  const box = $('tab-sync');
+  if(!box) return;
+  if($('gSbUrl')){ updateSyncPreview(); return; }
+  box.innerHTML =
+    '<h2>Sync Gestion → Officiel</h2>' +
+    '<p class="muted">Fournisseurs et chèques fournisseurs. Cette étape est en lecture seule : elle ne crée ni tiers, ni compte, ni paiement.</p>' +
+    '<div class="warn">Règle validée : tous les fournisseurs Gestion sont officiels. Le code <b>4411xxxx</b> est repris tel quel. Un chèque fournisseur ne devient paiement officiel que lorsqu\'il est <b>Payé</b> dans Gestion.</div>' +
+    '<div id="syncMsg"></div>' +
+    '<div class="grid2">' +
+      '<div class="full"><label>URL Supabase Gestion</label><input id="gSbUrl" style="width:100%" placeholder="https://xxxx.supabase.co" autocomplete="off" value="' + esc(localStorage.getItem('gestion_sb_url') || '') + '"></div>' +
+      '<div class="full"><label>Clé anon / publishable Gestion</label><input id="gSbKey" type="password" style="width:100%" placeholder="Clé du projet Gestion" autocomplete="off" value="' + esc(localStorage.getItem('gestion_sb_key') || '') + '"></div>' +
+    '</div>' +
+    '<div class="row noprint" style="margin-top:12px">' +
+      '<button class="btnG" onclick="loadSyncPreview(this)" style="flex:1;padding:13px">Charger la preview Gestion</button>' +
+      '<button class="btn2" onclick="oublierGestion()">Oublier connexion</button>' +
+    '</div>' +
+    '<p class="small">L\'adresse et la clé Gestion restent enregistrées dans ce téléphone, elles ne sont pas écrites dans le fichier.</p>' +
+    '<div id="syncPreview"></div>';
+  updateSyncPreview();
+}
+function updateSyncPreview(){
+  const box = $('syncPreview');
+  if(!box) return;
+  if(!SYNC_GESTION){
+    box.innerHTML = '<p class="muted">Cliquez sur <b>Charger la preview Gestion</b> pour comparer Gestion avec la comptabilité officielle.</p>';
+    return;
+  }
+  const fournisseurs = SYNC_GESTION.fournisseurs || [];
+  const cheques = SYNC_GESTION.cheques || [];
+  const ctx = syncContext();
+  const codeCounts = new Map();
+  fournisseurs.forEach(f=>{
+    const code = String(f.code || '').trim();
+    if(code) codeCounts.set(code, (codeCounts.get(code) || 0) + 1);
+  });
+  const fournById = new Map();
+  const fournByNom = new Map();
+  fournisseurs.forEach(f=>{
+    fournById.set(String(f.id), f);
+    const n = journalNorm(f.nom);
+    if(n && !fournByNom.has(n)) fournByNom.set(n, f);
+    else if(n) fournByNom.set(n, null);
+  });
+  const etatsF = fournisseurs.map(f=>syncFournisseurEtat(f, ctx, codeCounts));
+  const nbNouveaux = etatsF.filter(e=>e.label === 'Nouveau').length;
+  const nbLies = etatsF.filter(e=>e.label === 'Déjà lié').length;
+  const nbProblemesF = etatsF.filter(e=>e.probleme).length;
+  const nbIceManquant = fournisseurs.filter(f=>!String(f.ice || '').trim()).length;
+
+  const chequeRows = cheques.map(c=>{
+    const statut = syncNormStatut(c.statut);
+    const f = (c.client_id && fournById.get(String(c.client_id))) || fournByNom.get(journalNorm(c.client)) || null;
+    const paiement = ctx.paiementBySource.get('cheques_fournisseurs|' + String(c.id));
+    let label, bg, color, priorite;
+    if(!f){
+      label = 'Fournisseur introuvable'; bg = '#fee2e2'; color = '#7f1d1d'; priorite = 0;
+    }else if(paiement && statut === 'Paye'){
+      label = 'Déjà importé'; bg = '#dcfce7'; color = '#14532d'; priorite = 4;
+    }else if(paiement && statut !== 'Paye'){
+      label = 'Alerte : importé mais statut ' + statut; bg = '#fee2e2'; color = '#7f1d1d'; priorite = 0;
+    }else if(statut === 'Paye'){
+      label = 'À importer'; bg = '#dbeafe'; color = '#1e3a8a'; priorite = 1;
+    }else if(statut === 'En attente'){
+      label = 'Suivi seulement'; bg = '#fef3c7'; color = '#92400e'; priorite = 2;
+    }else if(statut === 'Impaye' || statut === 'Annule'){
+      label = 'Ignoré'; bg = '#e5e7eb'; color = '#374151'; priorite = 3;
+    }else{
+      label = 'Statut inconnu'; bg = '#fee2e2'; color = '#7f1d1d'; priorite = 0;
+    }
+    return {c:c, f:f, statut:statut, label:label, bg:bg, color:color, priorite:priorite};
+  }).sort((a,b)=>a.priorite - b.priorite
+    || String(b.c.date_echeance || '').localeCompare(String(a.c.date_echeance || '')));
+
+  const totalAImporter = chequeRows.filter(x=>x.label === 'À importer').reduce((sum,x)=>sum + num(x.c.montant),0);
+  const totalAttente = chequeRows.filter(x=>x.statut === 'En attente').reduce((sum,x)=>sum + num(x.c.montant),0);
+  const totalImpaye = chequeRows.filter(x=>x.statut === 'Impaye').reduce((sum,x)=>sum + num(x.c.montant),0);
+  const nbAImporter = chequeRows.filter(x=>x.label === 'À importer').length;
+  const nbAlertes = chequeRows.filter(x=>x.priorite === 0).length;
+
+  let html = '<h3>Comparaison</h3>' +
+    '<p class="small">Preview chargée le ' + esc(SYNC_GESTION.loadedAt.toLocaleString('fr-FR')) + ' • ' +
+    (ctx.sourceCols
+      ? syncBadge('Colonnes source détectées dans Officiel','#dcfce7','#14532d')
+      : syncBadge('Colonnes source non détectées : exécuter le SQL avant import','#fef3c7','#92400e')) +
+    '</p>' +
+    '<div class="journalSummary">' +
+      '<div><span>Fournisseurs Gestion</span><b>' + fournisseurs.length + '</b></div>' +
+      '<div><span>Nouveaux à créer</span><b>' + nbNouveaux + '</b></div>' +
+      '<div><span>Déjà liés</span><b>' + nbLies + '</b></div>' +
+      '<div><span>Problèmes code/nom</span><b>' + nbProblemesF + '</b></div>' +
+      '<div><span>ICE manquant</span><b>' + nbIceManquant + '</b></div>' +
+      '<div><span>Chèques Payés à importer</span><b>' + nbAImporter + ' • ' + fmt(totalAImporter) + '</b></div>' +
+      '<div><span>Chèques En attente</span><b>' + fmt(totalAttente) + '</b></div>' +
+      '<div><span>Chèques Impayés</span><b>' + fmt(totalImpaye) + '</b></div>' +
+    '</div>' +
+    (nbAlertes ? '<div class="err">' + nbAlertes + ' chèque(s) en alerte : fournisseur introuvable, statut inconnu, ou déjà importé puis statut changé dans Gestion.</div>' : '');
+
+  html += '<h3>Fournisseurs Gestion</h3>' + table(
+    [['Code'],['Nom'],['ICE'],['Ville'],['Statut'],['État officiel']],
+    fournisseurs.map((f,i)=>{
+      const e = etatsF[i];
+      return '<tr><td><b>' + esc(f.code || '') + '</b></td><td><b>' + esc(f.nom || '') + '</b>' +
+        (f.telephone || f.whats ? '<div class="small">' + esc(f.whats || f.telephone || '') + '</div>' : '') +
+        '</td><td>' + esc(f.ice || '') + '</td><td>' + esc(f.ville || '') + '</td><td>' + esc(f.stat || '') +
+        '</td><td>' + syncBadge(e.label,e.bg,e.color) +
+        (e.detail ? '<div class="small">' + esc(e.detail) + '</div>' : '') + '</td></tr>';
+    }));
+
+  const shown = chequeRows.slice(0,300);
+  html += '<h3>Chèques fournisseurs Gestion</h3>' +
+    (chequeRows.length > shown.length ? '<p class="small">Affichage des ' + shown.length + ' premiers chèques sur ' + chequeRows.length + ', alertes et Payés à importer en premier.</p>' : '') +
+    table(
+      [['Fournisseur'],['N° chèque'],['Banque'],['Échéance'],['Dépôt'],['Date statut'],['Montant',1],['Statut Gestion'],['État sync']],
+      shown.map(x=>{
+        const c = x.c;
+        return '<tr><td><b>' + esc(x.f ? (x.f.nom || '') : (c.client || '')) + '</b>' +
+          (x.f && x.f.code ? '<div class="small">' + esc(x.f.code) + '</div>' : '') +
+          '</td><td>' + esc(c.numero_cheque || '') + '</td><td>' + esc(c.banque || '') +
+          '</td><td>' + dfr(c.date_echeance) + '</td><td>' + dfr(c.date_depot) +
+          '</td><td>' + dfr(c.date_statut) + '</td><td class="num"><b>' + fmt(c.montant) + '</b></td>' +
+          '<td>' + esc(x.statut) + (c.note_impaye ? '<div class="small">' + esc(c.note_impaye) + '</div>' : '') +
+          '</td><td>' + syncBadge(x.label,x.bg,x.color) + '</td></tr>';
+      }));
+  box.innerHTML = html;
+}
+
 function renderAll(){
   if(!SESSION) return;
   renderCards(); renderDashboard(); renderJournal(); renderGrandLivre(); renderLettrage();
-  renderBalance(); renderPlan(); renderTiers(); renderDeclarations(); updateDocumentsList(); updatePaiementsList();
+  renderBalance(); renderPlan(); renderTiers(); renderDeclarations(); updateDocumentsList(); updatePaiementsList(); updateSyncPreview();
 }
 window.addEventListener('load', async ()=>{
   $('sbUrl').value = localStorage.getItem('compta_officiel_sb_url') || '';
@@ -3243,5 +3522,5 @@ window.addEventListener('load', async ()=>{
   }
 });
 </script>
-</body>
+<script>(function(){var loc=location.href.replace(/#.*$/,"");var ATTR_NAMES=["data-product-id","data-productid","data-product_id","product-id","productid","product_id","data-source-entity-id","source-entity-id","source_entity_id","data-product","data-metadata","data-meta"];var DATASET_KEYS=["productId","productid","product_id","sourceEntityId","sourceentityid","source_entity_id","product","metadata","meta"];function readProductId(value){if(typeof value!=="string"||value.length===0)return null;if(/^[0-9]{6,}$/.test(value))return value;var match=value.match(/(?:product(?:_|-)?id|source(?:_|-)?entity(?:_|-)?id)["'=:\s]+([0-9]{6,})/i);return match?match[1]:null}function extractProductId(start){for(var node=start;node&&node!==document.body;node=node.parentElement){for(var i=0;i<ATTR_NAMES.length;i++){var attrValue=node.getAttribute&&node.getAttribute(ATTR_NAMES[i]);var attrProductId=readProductId(attrValue);if(attrProductId)return attrProductId}var dataset=node.dataset||null;if(dataset){for(var j=0;j<DATASET_KEYS.length;j++){var dataValue=dataset[DATASET_KEYS[j]];var dataProductId=readProductId(dataValue);if(dataProductId)return dataProductId}}}return null}function isInlineMediaSlotElement(node){return !!(node&&node.getAttribute&&node.getAttribute("data-clippy-inline-media-slot")!==null)}function findInlineMediaSlot(start){for(var node=start;node&&node!==document.body;node=node.parentElement){if(isInlineMediaSlotElement(node))return node}return null}function readInlineMediaUrl(node){if(!node)return null;return node.getAttribute&&((node.getAttribute("data-clippy-inline-media-url")||node.getAttribute("data-url")||node.getAttribute("data_url")))||node.href||null}function stripHash(url){return String(url).replace(/#.*$/,"")}function urlsMatch(a,b){if(!a||!b)return false;try{return stripHash(new URL(a,loc).href)===stripHash(new URL(b,loc).href)}catch(_){return stripHash(a)===stripHash(b)}}function isFirstPartyReelUrl(value){try{var url=new URL(value,loc);if(url.protocol!=="https:")return false;var host=url.hostname.toLowerCase();var supported=host==="instagram.com"||host.endsWith(".instagram.com")||host==="facebook.com"||host.endsWith(".facebook.com");return supported&&/\/reels?\//i.test(url.pathname)}catch(_){return false}}function isInlineMediaUrlClick(node,href){var slot=findInlineMediaSlot(node);if(!slot)return false;var slotUrl=readInlineMediaUrl(slot);if(slotUrl)return urlsMatch(href,slotUrl);return isFirstPartyReelUrl(href)}function findDataHref(start){for(var node=start;node&&node!==document.body;node=node.parentElement){if(node.getAttribute){var href=node.getAttribute("data-href")||node.getAttribute("data-url");if(href)return{href:href,node:node}}}return null}var nativeOpen=window.open;window.open=function(url){if(parent!==window&&typeof url==="string"&&/^https?:\/\//.test(url)){if(navigator.userActivation&&navigator.userActivation.isActive)parent.postMessage({type:"ecto:usercontent-link-click",href:url},"*");return null}return nativeOpen?nativeOpen.apply(window,arguments):null};document.addEventListener("click",function(e){var target=e.target instanceof Element?e.target:null;if(!target)return;if(parent===window)return;var a=target.closest?target.closest("a[href]"):null;if(a&&a.href&&/^https?:\/\//.test(a.href)&&a.href.replace(/#.*$/,"")!==loc){if(isInlineMediaUrlClick(a,a.href))return;var productId=extractProductId(target)||extractProductId(a);if(productId){e.preventDefault();parent.postMessage({type:"ecto-artifact-link-click",productId:productId},"*");return}e.preventDefault();parent.postMessage({type:"ecto:usercontent-link-click",href:a.href},"*");return}var dataHref=findDataHref(target);if(dataHref&&/^https?:\/\//.test(dataHref.href)&&dataHref.href.replace(/#.*$/,"")!==loc){if(isInlineMediaUrlClick(dataHref.node,dataHref.href))return;e.preventDefault();parent.postMessage({type:"ecto:usercontent-link-click",href:dataHref.href},"*")}},true)})();</script><script>(function(){var FOCUS_TYPE="ecto:artifact-focus-request";var CLOSE_TYPE="ecto:artifact-close-request";function focusArtifactDocument(){var body=document.body;if(!body)return;try{window.focus();}catch(e){}if(!body.hasAttribute("tabindex"))body.setAttribute("tabindex","-1");try{body.focus({preventScroll:true});}catch(e){try{body.focus();}catch(e2){}}}window.addEventListener("message",function(event){if(event.source!==window.parent)return;var data=event.data;if(!data||typeof data!=="object"||data.type!==FOCUS_TYPE)return;if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",focusArtifactDocument,{once:true});return;}focusArtifactDocument();});window.addEventListener("keydown",function(event){if(event.key!=="Escape")return;window.setTimeout(function(){if(event.defaultPrevented)return;window.parent.postMessage({type:CLOSE_TYPE},"*");},0);});})();</script></body>
 </html>
