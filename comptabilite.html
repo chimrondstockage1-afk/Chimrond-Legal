@@ -4483,13 +4483,44 @@ function puCategorieBruteGestion(row){
 function puCategorieGestion(row){
   const raw=puCategorieBruteGestion(row);
   const n=journalNorm(raw).replace(/[_-]+/g,' ');
-  if(['matiere_premiere','emballage','produit_fini','marchandise','service','autre'].includes(raw)) return raw;
-  if(n.includes('matiere')) return 'matiere_premiere';
+  const nom=journalNorm(puNomGestion(row));
+  if(['matiere_premiere','emballage','produit_fini','marchandise','service'].includes(raw)) return raw;
+  if(nom.includes('betaine') || nom.includes('betainee')) return 'matiere_premiere';
+  if(nom.includes('droit de timbre')) return 'autre';
+  if(nom.includes('main oeuvre') || nom.includes('mains oeuvres') || nom.includes('main d oeuvre')) return 'service';
+  if(n.includes('matiere') || n.includes('colorant') || n.includes('alcool') || n.includes('parfum') || n.includes('conservateur')) return 'matiere_premiere';
   if(n.includes('emballage') || n.includes('etiquette')) return 'emballage';
-  if(n.includes('produit fini') || n==='pf' || n.includes('fini')) return 'produit_fini';
+  if(n.includes('produit fini') || n==='pf' || n.includes('fini') || n.includes('nettoyant') || n.includes('javel') || n.includes('savon') || n.includes('degraissant')) return 'produit_fini';
   if(n.includes('marchandise') || n.includes('revente')) return 'marchandise';
-  if(n.includes('service') || n.includes('prestation')) return 'service';
+  if(n.includes('service') || n.includes('prestation') || n.includes('main oeuvre')) return 'service';
+  if(raw==='autre' || n==='autre') return 'autre';
   return '';
+}
+function puPrefixeReference(cat){
+  return {
+    matiere_premiere:'MP',
+    emballage:'EMB',
+    produit_fini:'PF',
+    marchandise:'MAR',
+    service:'SER',
+    autre:'AUT'
+  }[cat] || 'PRD';
+}
+function prochaineReferenceOfficielle(cat){
+  const prefix=puPrefixeReference(cat);
+  let max=0;
+  const refs=rows('compta_produits').map(p=>p.reference || '');
+  if(PRODUITS_GESTION && PRODUITS_GESTION.grouped){
+    PRODUITS_GESTION.grouped.forEach(g=>{ if(g.reference) refs.push(g.reference); });
+  }
+  refs.forEach(ref=>{
+    const m=String(ref).trim().toUpperCase().match(new RegExp('^'+prefix+'-(\\d+)$'));
+    if(m) max=Math.max(max,parseInt(m[1],10) || 0);
+  });
+  return prefix+'-'+String(max+1).padStart(3,'0');
+}
+function puReferenceAUtiliser(g){
+  return g.reference || prochaineReferenceOfficielle(g.categorie);
 }
 function puTvaGestion(row){
   const v=puPick(row,['taux_tva_defaut','taux_tva','tva','tva_taux']);
@@ -4498,7 +4529,8 @@ function puTvaGestion(row){
   return (n>0 && n<=1) ? Math.round(n*10000)/100 : n;
 }
 function puSuiviGestion(row){
-  if(puCategorieGestion(row)==='service') return false;
+  const nom=journalNorm(puNomGestion(row));
+  if(puCategorieGestion(row)==='service' || nom.includes('droit de timbre') || nom.includes('offre')) return false;
   const v=puPick(row,['suivi_stock','gestion_stock','stock_suivi','suivi']);
   if(v==='') return true;
   if(typeof v==='boolean') return v;
@@ -4699,6 +4731,7 @@ function produitsUnifiesHtml(qOverride){
   const nbOfficielSeulement=list.filter(x=>!x.gestion && x.officiel).length;
   if(q){
     list=list.filter(x=>[x.reference,x.designation,x.categorie,produitCategorieLabel(x.categorie),
+      x.gestion?x.gestion.categorieBrute:'',
       x.gestion&&x.officiel?'gestion officiel':x.gestion?'gestion seulement':'officiel seulement']
       .join(' ').toLowerCase().includes(q));
   }
@@ -4709,53 +4742,74 @@ function produitsUnifiesHtml(qOverride){
       nbOfficielSeulement+' Officiel seulement. Tables Gestion : '+esc(PRODUITS_GESTION.tables.produits)+
       (PRODUITS_GESTION.tables.depots?' / '+esc(PRODUITS_GESTION.tables.depots):'')+
       (PRODUITS_GESTION.tables.stocks?' / '+esc(PRODUITS_GESTION.tables.stocks):' / stock non lu')+'</p>';
+    const first=(PRODUITS_GESTION.produits || [])[0];
+    if(first){
+      head+='<p class="small muted" style="overflow-wrap:anywhere">Colonnes '+esc(PRODUITS_GESTION.tables.produits)+' : '+
+        esc(Object.keys(first).join(', '))+'</p>';
+    }
   }else{
     head='<p class="muted">Cliquez sur <b>Charger les produits Gestion</b> pour voir le catalogue unifié. Pour le moment, seuls les produits officiels sont affichés.</p>';
   }
-  return head+table(
-    [['Référence'],['Désignation'],['Catégorie'],['État'],['Stock Gestion',1],['Stock Officiel',1],['']],
-    list.map(x=>{
-      const g=x.gestion;
-      const p=x.officiel;
-      const etat=(g&&p)
-        ? '<span class="badge" style="background:#dcfce7;color:#14532d">Gestion + Officiel</span>'
-        : g
-          ? '<span class="badge" style="background:#fef3c7;color:#92400e">Gestion seulement</span>'
-          : '<span class="badge" style="background:#dbeafe;color:#1e3a8a">Officiel seulement</span>';
-      const cat=x.categorie ? produitCategorieLabel(x.categorie)
-        : (g && g.categorieBrute ? g.categorieBrute : 'À préciser');
-      const unite=g ? puPick(g.row,['unite','unité','conditionnement','format']) : '';
-      const stockG=g ? puStockGestion(g) : null;
-      const stockGHtml=!g ? '—'
-        : stockG.has
-          ? '<b>'+esc(stockG.total)+'</b>'+(stockG.details.length
-              ? '<div class="small">'+stockG.details.map(d=>esc(d.label)+' : '+esc(d.qty)).join('<br>')+'</div>' : '')
-          : '—<div class="small">non lu</div>';
-      const stockOHtml=p ? '<b>'+esc(stockProduitOfficiel(p.id))+'</b>' : '—';
-      let action='';
-      if(g && !p){
-        action=(g.reference && g.categorie)
-          ? '<button class="btnG noprint btnSmall" onclick="copierProduitGestionVersOfficiel('+g.index+',this)">Ajouter à l’Officiel</button>'
-          : '<button class="btn2 noprint btnSmall" onclick="preparerProduitGestion('+g.index+')">Préparer</button>';
-      }else if(p){
-        action='<button class="btn2 noprint btnSmall" onclick="editProduit(\''+esc(p.id)+'\')">Modifier officiel</button>';
-      }
-      return '<tr><td>'+(x.reference?'<b>'+esc(x.reference)+'</b>':'<span class="badge" style="background:#fee2e2;color:#7f1d1d">Sans référence</span>')+
-        (p&&p.actif===false?'<div><span class="badge badgeInactif">Officiel inactif</span></div>':'')+'</td>'+
-        '<td>'+esc(x.designation||'')+(unite?'<div class="small">'+esc(unite)+'</div>':'')+'</td>'+
-        '<td><span class="badge">'+esc(cat)+'</span></td>'+
-        '<td>'+etat+'</td>'+
-        '<td class="num">'+stockGHtml+'</td>'+
-        '<td class="num">'+stockOHtml+'</td>'+
-        '<td>'+action+'</td></tr>';
-    }));
+  if(!list.length) return head+'<p class="muted">Aucun produit</p>';
+  return head+list.map(x=>{
+    const g=x.gestion;
+    const p=x.officiel;
+    const etat=(g&&p)
+      ? '<span class="badge" style="background:#dcfce7;color:#14532d">Gestion + Officiel</span>'
+      : g
+        ? '<span class="badge" style="background:#fef3c7;color:#92400e">Gestion seulement</span>'
+        : '<span class="badge" style="background:#dbeafe;color:#1e3a8a">Officiel seulement</span>';
+    const catLabel=x.categorie ? produitCategorieLabel(x.categorie)
+      : (g && g.categorieBrute ? g.categorieBrute : 'À préciser');
+    const catBrute=(g && g.categorieBrute && journalNorm(g.categorieBrute)!==journalNorm(catLabel))
+      ? ' <span class="small">Gestion : '+esc(g.categorieBrute)+'</span>' : '';
+    const unite=g ? puPick(g.row,['unite','unité','conditionnement','format']) : '';
+    const refHtml=x.reference
+      ? '<b>'+esc(x.reference)+'</b>'
+      : (g && g.categorie && g.categorie!=='autre'
+          ? 'Référence officielle à créer automatiquement'
+          : '<span class="badge" style="background:#fee2e2;color:#7f1d1d">Sans référence</span>');
+    const stockG=g ? puStockGestion(g) : null;
+    const stockGHtml=!g ? '—'
+      : stockG.has
+        ? '<b>'+esc(stockG.total)+'</b>'+(stockG.details.length
+            ? '<div class="small">'+stockG.details.map(d=>esc(d.label)+' : '+esc(d.qty)).join('<br>')+'</div>' : '')
+        : '—<div class="small">non lu</div>';
+    const stockOHtml=p ? '<b>'+esc(stockProduitOfficiel(p.id))+'</b>' : '—';
+    let action='';
+    if(g && !p){
+      action=(g.categorie && g.categorie!=='autre')
+        ? '<button class="btnG noprint" style="width:100%;padding:11px" onclick="copierProduitGestionVersOfficiel('+g.index+',this)">Ajouter à l’Officiel</button>'
+        : '<button class="btn2 noprint" style="width:100%;padding:11px" onclick="preparerProduitGestion('+g.index+')">Préparer</button>';
+    }else if(p){
+      action='<button class="btn2 noprint" style="width:100%;padding:11px" onclick="editProduit(\''+esc(p.id)+'\')">Modifier officiel</button>';
+    }
+    return '<div style="border:1px solid #dbe3ea;border-radius:14px;padding:12px;margin:10px 0;background:#fff">'+
+      '<div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap">'+
+        '<div style="min-width:0;flex:1">'+
+          '<div style="font-weight:700;font-size:17px;overflow-wrap:anywhere">'+esc(x.designation||'')+'</div>'+
+          '<div class="small" style="margin-top:4px">'+refHtml+
+            (unite?' · '+esc(unite):'')+
+            (p&&p.actif===false?' · <span class="badge badgeInactif">Officiel inactif</span>':'')+
+          '</div>'+
+          '<div style="margin-top:6px"><span class="badge">'+esc(catLabel)+'</span>'+catBrute+'</div>'+
+        '</div>'+
+        '<div>'+etat+'</div>'+
+      '</div>'+
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">'+
+        '<div style="background:#f8fafc;border-radius:10px;padding:9px"><div class="small">Stock Gestion</div><div style="font-size:18px;margin-top:2px">'+stockGHtml+'</div></div>'+
+        '<div style="background:#f0fdf4;border-radius:10px;padding:9px"><div class="small">Stock Officiel</div><div style="font-size:18px;margin-top:2px">'+stockOHtml+'</div></div>'+
+      '</div>'+
+      (action?'<div style="margin-top:10px">'+action+'</div>':'')+
+    '</div>';
+  }).join('');
 }
 function preparerProduitGestion(index){
   const g=PRODUITS_GESTION && PRODUITS_GESTION.grouped[index];
   if(!g) return;
   PRODUIT_EDIT_ID=null;
   renderProduits();
-  $('pReference').value=g.reference || '';
+  $('pReference').value=g.reference || ((g.categorie && g.categorie!=='autre') ? prochaineReferenceOfficielle(g.categorie) : '');
   $('pDesignation').value=g.designation || '';
   $('pCategorie').value=g.categorie || 'autre';
   $('pTauxTva').value=g.tva;
@@ -4764,17 +4818,18 @@ function preparerProduitGestion(index){
   $('pActif').checked=true;
   changeCategorieProduit();
   if(g.categorie==='service'){ $('pSuiviStock').checked=false; $('pSuiviStock').disabled=true; }
-  msg('produitMsg','Produit Gestion préparé : vérifiez référence, catégorie et comptes, puis cliquez Ajouter le produit. Aucun stock ne sera copié.','warn');
+  msg('produitMsg','Produit Gestion préparé : vérifiez référence, catégorie et comptes, gardez la même désignation pour la liaison, puis cliquez Ajouter le produit. Aucun stock ne sera copié.','warn');
   $('pReference').scrollIntoView({behavior:'smooth',block:'center'});
   $('pReference').focus();
 }
 async function copierProduitGestionVersOfficiel(index,btn){
   const g=PRODUITS_GESTION && PRODUITS_GESTION.grouped[index];
   if(!g) return;
-  if(!g.reference || !g.categorie){ preparerProduitGestion(index); return; }
-  const doublon=rows('compta_produits').find(x=>puNorm(x.reference)===puNorm(g.reference));
+  if(!g.categorie || g.categorie==='autre'){ preparerProduitGestion(index); return; }
+  const reference=puReferenceAUtiliser(g);
+  const doublon=rows('compta_produits').find(x=>puNorm(x.reference)===puNorm(reference) || puNorm(x.designation)===puNorm(g.designation));
   if(doublon){
-    msg('produitsGestionMsg','Produit déjà présent dans Officiel : '+g.reference,'warn');
+    msg('produitsGestionMsg','Produit déjà présent dans Officiel : '+(doublon.reference || reference)+' — '+doublon.designation,'warn');
     const box=$('produitsUnifiesList');
     if(box) box.innerHTML=produitsUnifiesHtml(PRODUITS_UNIFIES_Q);
     return;
@@ -4793,7 +4848,7 @@ async function copierProduitGestionVersOfficiel(index,btn){
     return;
   }
   const body={
-    reference:g.reference,
+    reference:reference,
     designation:g.designation,
     categorie:g.categorie,
     suivi_stock:g.categorie==='service' ? false : g.suivi,
@@ -4809,7 +4864,7 @@ async function copierProduitGestionVersOfficiel(index,btn){
     await apiWrite('POST','compta_produits',body);
     await loadAll();
     showTab('produits',document.querySelector('nav button[data-tab="produits"]'));
-    msg('appMsg','Produit copié dans Officiel : '+g.reference+' — '+g.designation+'. Définition seulement, aucun stock copié.','ok');
+    msg('appMsg','Produit copié dans Officiel : '+reference+' — '+g.designation+'. Définition seulement, aucun stock copié.','ok');
   }catch(e){
     msg('produitsGestionMsg',e.message,'err');
     if(btn){ btn.disabled=false; btn.textContent='Ajouter à l’Officiel'; }
