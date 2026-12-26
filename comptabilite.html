@@ -3632,12 +3632,12 @@ function updateSyncPreview(){
     '<p class="small">Décochez les fournisseurs non officiels avant l’import. Ce bouton crée ou met à jour uniquement les fournisseurs cochés et leurs comptes 4411xxxx. Il n’importe aucun chèque.</p>';
 
   html += '<h3>Fournisseurs Gestion</h3>' +
-    '<p class="small">Coché = officiel à importer. Décoché = exclu, choix mémorisé sur ce téléphone.</p>' + table(
+    '<p class="small">Appuyez sur la case ou sur le mot <b>Officiel</b> pour cocher / décocher. Décoché = exclu de l’import, choix mémorisé sur ce téléphone.</p>' + table(
     [['Officiel'],['Code'],['Nom'],['ICE'],['Ville'],['Statut'],['État officiel']],
     fournisseurs.map((f,i)=>{
       const e = etatsF[i];
       const exclu = exclusF.has(String(f.id));
-      return '<tr><td style="text-align:center"><input type="checkbox" class="syncFournCheck" value="' + esc(f.id) + '"' + (exclu ? '' : ' checked') + ' onchange="saveSyncFournisseursExclus()" style="width:22px;height:22px"></td><td><b>' + esc(f.code || '') + '</b>' + (e.codeOfficiel && e.codeOfficiel !== String(f.code || '').trim() ? '<div class="small">→ ' + esc(e.codeOfficiel) + '</div>' : '') + '</td><td><b>' + esc(f.nom || '') + '</b>' +
+      return '<tr><td><label style="display:flex;align-items:center;gap:7px;margin:0;cursor:pointer;font-size:13px;color:#0f172a"><input type="checkbox" class="syncFournCheck" value="' + esc(f.id) + '"' + (exclu ? '' : ' checked') + ' onchange="saveSyncFournisseursExclus()" style="min-width:0;width:26px;height:26px;padding:0;margin:0;flex:0 0 auto"><span>Officiel</span></label></td><td><b>' + esc(f.code || '') + '</b>' + (e.codeOfficiel && e.codeOfficiel !== String(f.code || '').trim() ? '<div class="small">→ ' + esc(e.codeOfficiel) + '</div>' : '') + '</td><td><b>' + esc(f.nom || '') + '</b>' +
         (f.telephone || f.whats ? '<div class="small">' + esc(f.whats || f.telephone || '') + '</div>' : '') +
         '</td><td>' + esc(f.ice || '') + '</td><td>' + esc(f.ville || '') + '</td><td>' + esc(f.stat || '') +
         '</td><td>' + syncBadge(exclu ? 'Exclu de l’import' : e.label, exclu ? '#e5e7eb' : e.bg, exclu ? '#374151' : e.color) +
