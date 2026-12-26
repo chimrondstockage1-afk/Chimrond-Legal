@@ -159,6 +159,7 @@ tr.declAlerte td{background:#fef2f2}
       <button data-tab="balance" onclick="showTab('balance',this)">Balance</button>
       <button data-tab="plan" onclick="showTab('plan',this)">Plan Comptable</button>
       <button data-tab="tiers" onclick="showTab('tiers',this)">Tiers</button>
+      <button data-tab="produits" onclick="showTab('produits',this)">Produits &amp; Dépôts</button>
       <button data-tab="sync" onclick="showTab('sync',this)">Sync Gestion</button>
       <button data-tab="declarations" onclick="showTab('declarations',this)">Déclarations</button>
       <button data-tab="etatventes" onclick="showTab('etatventes',this)">État des ventes</button>
@@ -187,6 +188,7 @@ tr.declAlerte td{background:#fef2f2}
     <section id="tab-plan" class="tab card hidden"></section>
     <section id="ficheFournisseur" class="card ficheFourn hidden"></section>
     <section id="tab-tiers" class="tab card hidden"></section>
+    <section id="tab-produits" class="tab card hidden"></section>
     <section id="tab-sync" class="tab card hidden"></section>
     <section id="tab-declarations" class="tab card hidden"></section>
     <section id="tab-etatventes" class="tab card hidden"></section>
@@ -204,7 +206,8 @@ const TABLES = [
   ['compta_ecritures','date_ecriture'],['compta_ecriture_lignes','id'],['compta_stock_mouvements','date_mouvement']
 ];
 let DATA = {}, ERRORS = {}, SESSION = null, SYNC_GESTION = null;
-let FOURNISSEUR_FICHE_ID = undefined; // undefined = fiche fermee, null = nouveau, id = modification
+let FOURNISSEUR_FICHE_ID = undefined; let PRODUIT_EDIT_ID = null, DEPOT_EDIT_ID = null;
+let PRODUITS_GESTION = null, PRODUITS_UNIFIES_Q = ''; // undefined = fiche fermee, null = nouveau, id = modification
 let RPC_PARAMS_CACHE = {};
 
 const $ = id => document.getElementById(id);
@@ -279,7 +282,7 @@ async function refreshSession(){
   }catch(e){ return false; }
 }
 function logout(){
-  SESSION = null; DATA = {}; ERRORS = {}; SYNC_GESTION = null;
+  SESSION = null; DATA = {}; ERRORS = {}; SYNC_GESTION = null; PRODUITS_GESTION = null; PRODUITS_UNIFIES_Q = '';
   FOURNISSEUR_FICHE_ID = undefined; RPC_PARAMS_CACHE = {};
   localStorage.removeItem('compta_officiel_session');
   $('app').classList.add('hidden'); $('loginCard').classList.remove('hidden');
@@ -318,6 +321,7 @@ async function loadAll(){
   renderAll();
   renderSaisie();
   renderDocuments();
+  renderProduits();
   renderPaiements();
   renderSync();
   const nbErr = Object.keys(ERRORS).length;
@@ -4367,6 +4371,643 @@ function updateSyncPreview(){
           '</td><td>' + syncBadge(x.label,x.bg,x.color) + '</td></tr>';
       }));
   box.innerHTML = html;
+}
+
+
+/* ===== Produits & Dépôts officiels (indépendants de Gestion) ===== */
+function produitCategorieLabel(cat){
+  const map={matiere_premiere:'Matière première',emballage:'Emballage',produit_fini:'Produit fini',marchandise:'Marchandise',service:'Service',autre:'Autre'};
+  return map[cat] || cat || '';
+}
+function compteByCodeExact(code){
+  const c=rows('compta_comptes').find(x=>String(x.code||'')===String(code||''));
+  return c || null;
+}
+function compteProduitField(prefix,label,placeholder){
+  return '<div class="compteProduitWrap"><label>'+esc(label)+'</label>' +
+    '<input id="'+prefix+'Text" style="width:100%" placeholder="'+esc(placeholder)+'" autocomplete="off" oninput="searchCompteProduit(this)">' +
+    '<input type="hidden" id="'+prefix+'"><div class="compteResults"></div></div>';
+}
+function searchCompteProduit(inp){
+  const wrap=inp.closest('.compteProduitWrap');
+  const res=wrap.querySelector('.compteResults');
+  const hidden=wrap.querySelector('input[type="hidden"]');
+  inp.dataset.auto='';
+  hidden.value='';
+  const q=inp.value.trim().toLowerCase();
+  if(!q){ res.innerHTML=''; return; }
+  const list=rows('compta_comptes').slice()
+    .sort((a,b)=>String(a.code).localeCompare(String(b.code)))
+    .filter(c=>String(c.code).toLowerCase().includes(q) || String(c.libelle).toLowerCase().includes(q))
+    .slice(0,12);
+  res.innerHTML=list.length
+    ? list.map(c=>'<button type="button" class="btn2" style="display:block;width:100%;text-align:left;margin-top:4px" data-id="'+esc(c.id)+'" data-label="'+esc(c.code+' — '+c.libelle)+'" onclick="chooseCompteProduit(this)">'+esc(c.code+' — '+c.libelle)+'</button>').join('')
+    : '<div class="small" style="padding:8px">Aucun compte trouvé</div>';
+}
+function chooseCompteProduit(btn){
+  const wrap=btn.closest('.compteProduitWrap');
+  wrap.querySelector('input[type="hidden"]').value=btn.dataset.id;
+  const txt=wrap.querySelector('input[type="text"], input:not([type="hidden"])');
+  txt.value=btn.dataset.label;
+  txt.dataset.auto='';
+  wrap.querySelector('.compteResults').innerHTML='';
+}
+function resolveCompteProduit(prefix){
+  const hidden=$(prefix).value;
+  if(hidden) return hidden;
+  const txt=$(prefix+'Text').value.trim().toLowerCase();
+  if(!txt) return '';
+  const code=txt.split('—')[0].trim();
+  const found=rows('compta_comptes').find(c=>String(c.code).toLowerCase()===code || String(c.code+' — '+c.libelle).toLowerCase()===txt);
+  return found ? found.id : '';
+}
+function setCompteProduitDefault(prefix,code){
+  const txt=$(prefix+'Text'), hidden=$(prefix);
+  if(!txt || !hidden) return;
+  if(txt.value.trim() && txt.dataset.auto!=='1') return;
+  const c=code ? compteByCodeExact(code) : null;
+  hidden.value=c ? c.id : '';
+  txt.value=c ? (c.code+' — '+c.libelle) : '';
+  txt.dataset.auto='1';
+}
+function produitComptesDefautCodes(cat){
+  return {
+    matiere_premiere:{achat:'6121',vente:'',stock:'3121'},
+    emballage:{achat:'6123',vente:'',stock:'3123'},
+    produit_fini:{achat:'',vente:'7121',stock:'3151'},
+    marchandise:{achat:'6111',vente:'7111',stock:'3111'},
+    service:{achat:'',vente:'',stock:''},
+    autre:{achat:'',vente:'',stock:''}
+  }[cat] || {achat:'',vente:'',stock:''};
+}
+function changeCategorieProduit(){
+  const cat=$('pCategorie').value;
+  const suivi=$('pSuiviStock');
+  if(cat==='service'){ suivi.checked=false; suivi.disabled=true; }
+  else { suivi.disabled=false; if(!PRODUIT_EDIT_ID) suivi.checked=true; }
+  const defs=produitComptesDefautCodes(cat);
+  setCompteProduitDefault('pCompteAchat',defs.achat);
+  setCompteProduitDefault('pCompteVente',defs.vente);
+  setCompteProduitDefault('pCompteStock',defs.stock);
+}
+function stockProduitOfficiel(produitId){
+  let q=0;
+  rows('compta_stock_mouvements').forEach(m=>{
+    if(String(m.produit_id)!==String(produitId)) return;
+    const sens=String(m.sens||'').toLowerCase();
+    if(sens==='entree' || sens==='entrée') q+=num(m.quantite);
+    else if(sens==='sortie') q-=num(m.quantite);
+  });
+  return Math.round(q*1000)/1000;
+}
+
+/* ===== Catalogue unifié Gestion + Officiel : lecture Gestion, stock séparé ===== */
+function puPick(row, keys){
+  if(!row) return '';
+  for(const k of keys){
+    const v=row[k];
+    if(v!==undefined && v!==null && String(v).trim()!=='') return v;
+  }
+  return '';
+}
+function puNorm(v){ return journalNorm(v).replace(/[^a-z0-9]+/g,''); }
+function puRefGestion(row){
+  return String(puPick(row,['reference','ref','code_article','code_produit','code','sku','reference_produit']) || '').trim();
+}
+function puNomGestion(row){
+  return String(puPick(row,['designation','nom','libelle','name','produit','article','nom_produit']) || '').trim();
+}
+function puCategorieBruteGestion(row){
+  return String(puPick(row,['categorie','category','type_produit','famille','groupe','nature','type']) || '').trim();
+}
+function puCategorieGestion(row){
+  const raw=puCategorieBruteGestion(row);
+  const n=journalNorm(raw).replace(/[_-]+/g,' ');
+  if(['matiere_premiere','emballage','produit_fini','marchandise','service','autre'].includes(raw)) return raw;
+  if(n.includes('matiere')) return 'matiere_premiere';
+  if(n.includes('emballage') || n.includes('etiquette')) return 'emballage';
+  if(n.includes('produit fini') || n==='pf' || n.includes('fini')) return 'produit_fini';
+  if(n.includes('marchandise') || n.includes('revente')) return 'marchandise';
+  if(n.includes('service') || n.includes('prestation')) return 'service';
+  return '';
+}
+function puTvaGestion(row){
+  const v=puPick(row,['taux_tva_defaut','taux_tva','tva','tva_taux']);
+  if(v==='') return 20;
+  const n=num(String(v).replace(',','.'));
+  return (n>0 && n<=1) ? Math.round(n*10000)/100 : n;
+}
+function puSuiviGestion(row){
+  if(puCategorieGestion(row)==='service') return false;
+  const v=puPick(row,['suivi_stock','gestion_stock','stock_suivi','suivi']);
+  if(v==='') return true;
+  if(typeof v==='boolean') return v;
+  const n=journalNorm(v);
+  return !(['false','non','0','no'].includes(n));
+}
+function puDepotKeyRow(row){
+  return String(puPick(row,['depot_id','id_depot','depot','magasin_id','id_magasin','magasin','entrepot_id','entrepot','depot_code','code_depot','depot_nom','nom_depot']) || '').trim();
+}
+function puDepotGestionLabel(key){
+  if(!key) return 'Gestion';
+  const depots=(PRODUITS_GESTION && PRODUITS_GESTION.depots) || [];
+  const d=depots.find(x=>[x.id,x.id_depot,x.code,x.nom,x.libelle].some(v=>v!==undefined && v!==null && puNorm(v)===puNorm(key)));
+  return d ? String(puPick(d,['nom','libelle','code','id_depot','id']) || key) : key;
+}
+function puStockFieldValue(row, allowQuantite){
+  const keys=['stock_actuel','quantite_stock','qte_stock','stock_disponible','disponible','stock'];
+  if(allowQuantite) keys.push('quantite','qte');
+  for(const k of keys){
+    if(row && row[k]!==undefined && row[k]!==null && String(row[k]).trim()!==''){
+      return {has:true, value:num(String(row[k]).replace(',','.'))};
+    }
+  }
+  return {has:false, value:0};
+}
+function puQuantiteStockRow(row){
+  const entree=puPick(row,['quantite_entree','qte_entree','entree']);
+  const sortie=puPick(row,['quantite_sortie','qte_sortie','sortie']);
+  if(entree!=='' || sortie!=='') return num(entree)-num(sortie);
+  const st=puStockFieldValue(row,true);
+  const q=st.has ? st.value : 0;
+  const sens=journalNorm(puPick(row,['sens','type_mouvement','mouvement','sens_mouvement','nature_mouvement']));
+  if(sens.includes('sortie') || sens.includes('vente') || sens.includes('consommation') || sens.includes('expedition')) return -Math.abs(q);
+  if(sens.includes('entree') || sens.includes('achat') || sens.includes('production') || sens.includes('reception') || sens.includes('retour')) return Math.abs(q);
+  return q;
+}
+function puStockRowMatches(row,g){
+  const vals=[row.produit_id,row.id_produit,row.produit_fiche_id,row.article_id,row.id_article,
+    row.produit_code,row.reference,row.code_article,row.code_produit,row.produit,row.article,row.designation,row.nom];
+  return vals.some(v=>{
+    if(v===undefined || v===null || String(v).trim()==='') return false;
+    if(g.ids && g.ids.has(String(v))) return true;
+    const n=puNorm(v);
+    return !!n && ((g.reference && n===puNorm(g.reference)) || (g.designation && n===puNorm(g.designation)));
+  });
+}
+function grouperProduitsGestion(rowsList){
+  const map=new Map();
+  const list=[];
+  (rowsList || []).forEach(row=>{
+    const reference=puRefGestion(row);
+    const designation=puNomGestion(row);
+    if(!reference && !designation) return;
+    const key=reference ? ('ref:'+puNorm(reference)) : ('nom:'+puNorm(designation));
+    let g=map.get(key);
+    if(!g){
+      g={index:list.length,row:row,rows:[],reference:reference,designation:designation,
+        categorie:puCategorieGestion(row),categorieBrute:puCategorieBruteGestion(row),
+        tva:puTvaGestion(row),suivi:puSuiviGestion(row),ids:new Set()};
+      map.set(key,g);
+      list.push(g);
+    }
+    g.rows.push(row);
+    [row.id,row.id_produit,row.produit_id,row.article_id].forEach(v=>{
+      if(v!==undefined && v!==null && String(v)!=='') g.ids.add(String(v));
+    });
+    if(!g.designation && designation) g.designation=designation;
+    if(!g.categorie && puCategorieGestion(row)){
+      g.categorie=puCategorieGestion(row);
+      g.categorieBrute=puCategorieBruteGestion(row);
+    }
+  });
+  return list;
+}
+function puStockGestion(g){
+  if(!PRODUITS_GESTION || !g) return {has:false,total:0,details:[]};
+  const detailsMap=new Map();
+  let has=false;
+  let total=0;
+  const add=(depotKey,qty)=>{
+    has=true;
+    total+=qty;
+    const label=puDepotGestionLabel(depotKey);
+    detailsMap.set(label,(detailsMap.get(label)||0)+qty);
+  };
+  (PRODUITS_GESTION.stocks || []).forEach(r=>{
+    if(puStockRowMatches(r,g)) add(puDepotKeyRow(r),puQuantiteStockRow(r));
+  });
+  if(!has){
+    g.rows.forEach(r=>{
+      const depot=puDepotKeyRow(r);
+      const st=puStockFieldValue(r,!!depot);
+      if(st.has) add(depot,st.value);
+    });
+  }
+  return {
+    has:has,
+    total:Math.round(total*1000)/1000,
+    details:[...detailsMap.entries()].map(([label,qty])=>({label:label,qty:Math.round(qty*1000)/1000}))
+  };
+}
+function puScoreProduitsGestion(rowsList){
+  return (rowsList || []).slice(0,30).filter(r=>puRefGestion(r) || puNomGestion(r) || puCategorieBruteGestion(r)).length;
+}
+function puScoreDepotsGestion(rowsList){
+  return (rowsList || []).slice(0,30).filter(r=>puPick(r,['nom','libelle','code','id_depot','id'])!=='').length;
+}
+function puScoreStocksGestion(rowsList){
+  return (rowsList || []).slice(0,30).filter(r=>
+    puPick(r,['produit_id','id_produit','reference','produit','designation','nom'])!=='' &&
+    (puDepotKeyRow(r)!=='' || puStockFieldValue(r,true).has)
+  ).length;
+}
+async function gestionTryTables(candidates, scoreFn){
+  let fallback=null;
+  const errors=[];
+  for(const table of candidates){
+    try{
+      const rowsList=await gestionGet(table,'select=*&limit=10000');
+      const score=scoreFn ? scoreFn(rowsList) : rowsList.length;
+      const item={table:table,rows:rowsList,score:score,errors:errors};
+      if(rowsList.length && score>0) return item;
+      if(!fallback) fallback=item;
+    }catch(e){
+      errors.push(table+' : '+e.message);
+    }
+  }
+  return fallback || {table:'',rows:[],score:0,errors:errors};
+}
+async function loadProduitsGestion(btn){
+  const c=gestionConfig();
+  if(!c.url || !c.key){
+    msg('produitsGestionMsg','Connexion Gestion non enregistrée : allez dans Sync Gestion, entrez URL et clé Gestion, chargez la preview, puis revenez ici.','err');
+    return;
+  }
+  if(btn){ btn.disabled=true; btn.textContent='Chargement Gestion...'; }
+  msg('produitsGestionMsg','','ok');
+  try{
+    const produitsRes=await gestionTryTables(
+      ['produits_fiches','produits','articles','produit','catalogue_produits'],puScoreProduitsGestion);
+    if(!produitsRes.table){
+      throw new Error('Aucune table produits Gestion lisible. '+produitsRes.errors.join(' | '));
+    }
+    const depotsRes=await gestionTryTables(['depots','depot','magasins','entrepots'],puScoreDepotsGestion);
+    const stocksRes=await gestionTryTables(
+      ['stock_depots','produits_stock','produit_stock','stock_produits','stocks','stock','mouvements_stock','stock_mouvements'],
+      puScoreStocksGestion);
+    PRODUITS_GESTION={
+      produits:produitsRes.rows,
+      grouped:grouperProduitsGestion(produitsRes.rows),
+      depots:depotsRes.rows,
+      stocks:stocksRes.rows,
+      tables:{produits:produitsRes.table,depots:depotsRes.table,stocks:stocksRes.table},
+      loadedAt:new Date()
+    };
+    const box=$('produitsUnifiesList');
+    if(box) box.innerHTML=produitsUnifiesHtml(PRODUITS_UNIFIES_Q);
+    let txt='Gestion chargée : '+PRODUITS_GESTION.grouped.length+' produit(s) depuis '+produitsRes.table+
+      ', '+depotsRes.rows.length+' dépôt(s)'+(depotsRes.table?' depuis '+depotsRes.table:'')+
+      ', '+stocksRes.rows.length+' ligne(s) stock'+(stocksRes.table?' depuis '+stocksRes.table:'')+
+      '. Lecture seule : aucune écriture dans Gestion.';
+    if(!stocksRes.table) txt+=' Stock Gestion non lu : table stock introuvable ou non lisible.';
+    msg('produitsGestionMsg',txt,stocksRes.table?'ok':'warn');
+  }catch(e){
+    msg('produitsGestionMsg',e.message,'err');
+  }finally{
+    if(btn){
+      btn.disabled=false;
+      btn.textContent=PRODUITS_GESTION ? 'Actualiser les produits Gestion' : 'Charger les produits Gestion';
+    }
+  }
+}
+function produitsUnifiesHtml(qOverride){
+  const q=(qOverride!==undefined ? qOverride : PRODUITS_UNIFIES_Q || '').trim().toLowerCase();
+  const map=new Map();
+  rows('compta_produits').forEach(p=>{
+    const key='ref:'+puNorm(p.reference);
+    map.set(key,{reference:p.reference||'',designation:p.designation||'',categorie:p.categorie||'',officiel:p,gestion:null});
+  });
+  const grouped=(PRODUITS_GESTION && PRODUITS_GESTION.grouped) || [];
+  grouped.forEach(g=>{
+    let item=g.reference ? map.get('ref:'+puNorm(g.reference)) : null;
+    if(!item && !g.reference){
+      item=[...map.values()].find(x=>!x.gestion && puNorm(x.designation)===puNorm(g.designation)) || null;
+    }
+    if(!item){
+      item={reference:g.reference,designation:g.designation,categorie:g.categorie,officiel:null,gestion:g};
+      map.set(g.reference ? ('ref:'+puNorm(g.reference)) : ('nom:'+puNorm(g.designation)+':'+g.index),item);
+    }else{
+      item.gestion=g;
+      if(!item.designation) item.designation=g.designation;
+      if(!item.categorie) item.categorie=g.categorie;
+    }
+  });
+  let list=[...map.values()];
+  const nbGestionSeulement=list.filter(x=>x.gestion && !x.officiel).length;
+  const nbDeux=list.filter(x=>x.gestion && x.officiel).length;
+  const nbOfficielSeulement=list.filter(x=>!x.gestion && x.officiel).length;
+  if(q){
+    list=list.filter(x=>[x.reference,x.designation,x.categorie,produitCategorieLabel(x.categorie),
+      x.gestion&&x.officiel?'gestion officiel':x.gestion?'gestion seulement':'officiel seulement']
+      .join(' ').toLowerCase().includes(q));
+  }
+  list.sort((a,b)=>String(a.designation||a.reference).localeCompare(String(b.designation||b.reference)));
+  let head='';
+  if(PRODUITS_GESTION){
+    head='<p class="muted">'+nbDeux+' Gestion + Officiel, '+nbGestionSeulement+' Gestion seulement, '+
+      nbOfficielSeulement+' Officiel seulement. Tables Gestion : '+esc(PRODUITS_GESTION.tables.produits)+
+      (PRODUITS_GESTION.tables.depots?' / '+esc(PRODUITS_GESTION.tables.depots):'')+
+      (PRODUITS_GESTION.tables.stocks?' / '+esc(PRODUITS_GESTION.tables.stocks):' / stock non lu')+'</p>';
+  }else{
+    head='<p class="muted">Cliquez sur <b>Charger les produits Gestion</b> pour voir le catalogue unifié. Pour le moment, seuls les produits officiels sont affichés.</p>';
+  }
+  return head+table(
+    [['Référence'],['Désignation'],['Catégorie'],['État'],['Stock Gestion',1],['Stock Officiel',1],['']],
+    list.map(x=>{
+      const g=x.gestion;
+      const p=x.officiel;
+      const etat=(g&&p)
+        ? '<span class="badge" style="background:#dcfce7;color:#14532d">Gestion + Officiel</span>'
+        : g
+          ? '<span class="badge" style="background:#fef3c7;color:#92400e">Gestion seulement</span>'
+          : '<span class="badge" style="background:#dbeafe;color:#1e3a8a">Officiel seulement</span>';
+      const cat=x.categorie ? produitCategorieLabel(x.categorie)
+        : (g && g.categorieBrute ? g.categorieBrute : 'À préciser');
+      const unite=g ? puPick(g.row,['unite','unité','conditionnement','format']) : '';
+      const stockG=g ? puStockGestion(g) : null;
+      const stockGHtml=!g ? '—'
+        : stockG.has
+          ? '<b>'+esc(stockG.total)+'</b>'+(stockG.details.length
+              ? '<div class="small">'+stockG.details.map(d=>esc(d.label)+' : '+esc(d.qty)).join('<br>')+'</div>' : '')
+          : '—<div class="small">non lu</div>';
+      const stockOHtml=p ? '<b>'+esc(stockProduitOfficiel(p.id))+'</b>' : '—';
+      let action='';
+      if(g && !p){
+        action=(g.reference && g.categorie)
+          ? '<button class="btnG noprint btnSmall" onclick="copierProduitGestionVersOfficiel('+g.index+',this)">Ajouter à l’Officiel</button>'
+          : '<button class="btn2 noprint btnSmall" onclick="preparerProduitGestion('+g.index+')">Préparer</button>';
+      }else if(p){
+        action='<button class="btn2 noprint btnSmall" onclick="editProduit(\''+esc(p.id)+'\')">Modifier officiel</button>';
+      }
+      return '<tr><td>'+(x.reference?'<b>'+esc(x.reference)+'</b>':'<span class="badge" style="background:#fee2e2;color:#7f1d1d">Sans référence</span>')+
+        (p&&p.actif===false?'<div><span class="badge badgeInactif">Officiel inactif</span></div>':'')+'</td>'+
+        '<td>'+esc(x.designation||'')+(unite?'<div class="small">'+esc(unite)+'</div>':'')+'</td>'+
+        '<td><span class="badge">'+esc(cat)+'</span></td>'+
+        '<td>'+etat+'</td>'+
+        '<td class="num">'+stockGHtml+'</td>'+
+        '<td class="num">'+stockOHtml+'</td>'+
+        '<td>'+action+'</td></tr>';
+    }));
+}
+function preparerProduitGestion(index){
+  const g=PRODUITS_GESTION && PRODUITS_GESTION.grouped[index];
+  if(!g) return;
+  PRODUIT_EDIT_ID=null;
+  renderProduits();
+  $('pReference').value=g.reference || '';
+  $('pDesignation').value=g.designation || '';
+  $('pCategorie').value=g.categorie || 'autre';
+  $('pTauxTva').value=g.tva;
+  $('pPrixVente').value='';
+  $('pSuiviStock').checked=g.suivi;
+  $('pActif').checked=true;
+  changeCategorieProduit();
+  if(g.categorie==='service'){ $('pSuiviStock').checked=false; $('pSuiviStock').disabled=true; }
+  msg('produitMsg','Produit Gestion préparé : vérifiez référence, catégorie et comptes, puis cliquez Ajouter le produit. Aucun stock ne sera copié.','warn');
+  $('pReference').scrollIntoView({behavior:'smooth',block:'center'});
+  $('pReference').focus();
+}
+async function copierProduitGestionVersOfficiel(index,btn){
+  const g=PRODUITS_GESTION && PRODUITS_GESTION.grouped[index];
+  if(!g) return;
+  if(!g.reference || !g.categorie){ preparerProduitGestion(index); return; }
+  const doublon=rows('compta_produits').find(x=>puNorm(x.reference)===puNorm(g.reference));
+  if(doublon){
+    msg('produitsGestionMsg','Produit déjà présent dans Officiel : '+g.reference,'warn');
+    const box=$('produitsUnifiesList');
+    if(box) box.innerHTML=produitsUnifiesHtml(PRODUITS_UNIFIES_Q);
+    return;
+  }
+  const defs=produitComptesDefautCodes(g.categorie);
+  const compteAchat=defs.achat ? ((compteByCodeExact(defs.achat)||{}).id || '') : '';
+  const compteVente=defs.vente ? ((compteByCodeExact(defs.vente)||{}).id || '') : '';
+  const compteStock=defs.stock ? ((compteByCodeExact(defs.stock)||{}).id || '') : '';
+  const compteManquant=
+    ((g.categorie==='matiere_premiere'||g.categorie==='emballage'||g.categorie==='marchandise') && !compteAchat) ||
+    (g.categorie==='produit_fini' && !compteVente) ||
+    (g.suivi && g.categorie!=='autre' && !compteStock);
+  if(compteManquant){
+    preparerProduitGestion(index);
+    msg('produitMsg','Compte par défaut introuvable dans le plan comptable : choisissez les comptes manuellement, puis cliquez Ajouter le produit.','err');
+    return;
+  }
+  const body={
+    reference:g.reference,
+    designation:g.designation,
+    categorie:g.categorie,
+    suivi_stock:g.categorie==='service' ? false : g.suivi,
+    taux_tva_defaut:g.tva,
+    prix_vente_ht_defaut:null,
+    compte_achat_id:compteAchat || null,
+    compte_vente_id:compteVente || null,
+    compte_stock_id:compteStock || null,
+    actif:true
+  };
+  if(btn){ btn.disabled=true; btn.textContent='Ajout...'; }
+  try{
+    await apiWrite('POST','compta_produits',body);
+    await loadAll();
+    showTab('produits',document.querySelector('nav button[data-tab="produits"]'));
+    msg('appMsg','Produit copié dans Officiel : '+g.reference+' — '+g.designation+'. Définition seulement, aucun stock copié.','ok');
+  }catch(e){
+    msg('produitsGestionMsg',e.message,'err');
+    if(btn){ btn.disabled=false; btn.textContent='Ajouter à l’Officiel'; }
+  }
+}
+
+function produitsListHtml(qOverride){
+  const q=(qOverride!==undefined ? qOverride : ($('pSearch') ? $('pSearch').value.trim().toLowerCase() : ''));
+  const list=rows('compta_produits').slice()
+    .sort((a,b)=>String(a.categorie||'').localeCompare(String(b.categorie||'')) || String(a.reference||'').localeCompare(String(b.reference||'')))
+    .filter(p=>!q || [p.reference,p.designation,p.categorie,produitCategorieLabel(p.categorie)].join(' ').toLowerCase().includes(q));
+  return '<p class="muted">'+list.length+' produit(s) officiel(s)</p>' +
+    table([['Référence'],['Désignation'],['Catégorie'],['TVA'],['Compte achat'],['Compte vente'],['Compte stock'],['Stock officiel',1],['']],
+      list.map(p=>'<tr><td><b>'+esc(p.reference||'')+'</b>'+(p.actif===false?'<div><span class="badge badgeInactif">Inactif</span></div>':'')+'</td>' +
+        '<td>'+esc(p.designation||'')+(p.suivi_stock===false?'<div class="small">Sans suivi stock</div>':'')+'</td>' +
+        '<td><span class="badge">'+esc(produitCategorieLabel(p.categorie))+'</span></td>' +
+        '<td>'+esc(p.taux_tva_defaut===null||p.taux_tva_defaut===undefined?'':p.taux_tva_defaut)+'</td>' +
+        '<td>'+esc(compteLabel(p.compte_achat_id))+'</td><td>'+esc(compteLabel(p.compte_vente_id))+'</td><td>'+esc(compteLabel(p.compte_stock_id))+'</td>' +
+        '<td class="num">'+esc(stockProduitOfficiel(p.id))+'</td>' +
+        '<td><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn2 noprint btnSmall" onclick="editProduit(\''+esc(p.id)+'\')">Modifier</button>' +
+        '<button class="btnR noprint btnSmall" onclick="deleteProduit(\''+esc(p.id)+'\')">Supprimer</button></div></td></tr>'));
+}
+function depotsListHtml(){
+  const list=rows('compta_depots').slice().sort((a,b)=>String(a.code||'').localeCompare(String(b.code||'')));
+  return '<p class="muted">'+list.length+' dépôt(s) officiel(s)</p>' +
+    table([['Code'],['Nom'],['Ville'],['Adresse'],['Mouvements',1],['']],
+      list.map(d=>{
+        const nb=rows('compta_stock_mouvements').filter(m=>String(m.depot_id)===String(d.id)).length;
+        return '<tr><td><b>'+esc(d.code||'')+'</b>'+(d.actif===false?'<div><span class="badge badgeInactif">Inactif</span></div>':'')+'</td>' +
+          '<td>'+esc(d.nom||'')+'</td><td>'+esc(d.ville||'')+'</td><td>'+esc(d.adresse||'')+'</td>' +
+          '<td class="num">'+nb+'</td>' +
+          '<td><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn2 noprint btnSmall" onclick="editDepot(\''+esc(d.id)+'\')">Modifier</button>' +
+          '<button class="btnR noprint btnSmall" onclick="deleteDepot(\''+esc(d.id)+'\')">Supprimer</button></div></td></tr>';
+      }));
+}
+function renderProduits(){
+  const box=$('tab-produits');
+  if(!box) return;
+  const p=PRODUIT_EDIT_ID ? byId('compta_produits',PRODUIT_EDIT_ID) : null;
+  const d=DEPOT_EDIT_ID ? byId('compta_depots',DEPOT_EDIT_ID) : null;
+  const cats=['matiere_premiere','emballage','produit_fini','marchandise','service','autre'];
+  const catSel=p ? p.categorie : 'matiere_premiere';
+  box.innerHTML =
+    '<h2>Produits &amp; Dépôts</h2>' +
+    '<p class="small">Catalogue unifié en lecture Gestion : même référence, mais <b>dépôts et stock séparés</b>. ' +
+    'Le stock Gestion et le stock Officiel ne sont jamais additionnés. Un seul dépôt officiel <b>PRINCIPAL</b> suffit pour la comptabilité.</p>' +
+    '<h3>Catalogue unifié Gestion + Officiel</h3>' +
+    '<div id="produitsGestionMsg"></div>' +
+    '<div class="row noprint" style="margin:10px 0">' +
+      '<button class="btnG" onclick="loadProduitsGestion(this)" style="flex:1;padding:12px">'+(PRODUITS_GESTION?'Actualiser les produits Gestion':'Charger les produits Gestion')+'</button>' +
+    '</div>' +
+    '<div class="noprint" style="margin-bottom:8px"><input id="puSearch" style="width:100%" placeholder="Rechercher dans le catalogue unifié..." value="'+esc(PRODUITS_UNIFIES_Q)+'" oninput="PRODUITS_UNIFIES_Q=this.value;document.getElementById(\'produitsUnifiesList\').innerHTML=produitsUnifiesHtml(this.value)"></div>' +
+    '<div id="produitsUnifiesList">'+produitsUnifiesHtml(PRODUITS_UNIFIES_Q)+'</div>' +
+    '<div id="produitMsg"></div>' +
+    '<h3>'+(p?'Modifier le produit':'Nouveau produit officiel')+'</h3>' +
+    '<div class="grid2">' +
+      '<div><label>Référence *</label><input id="pReference" style="width:100%" value="'+esc(p?p.reference||'':'')+'" placeholder="Ex : MP-001"></div>' +
+      '<div><label>Désignation *</label><input id="pDesignation" style="width:100%" value="'+esc(p?p.designation||'':'')+'" placeholder="Nom du produit"></div>' +
+      '<div><label>Catégorie *</label><select id="pCategorie" style="width:100%" onchange="changeCategorieProduit()">' +
+        cats.map(c=>'<option value="'+c+'"'+(c===catSel?' selected':'')+'>'+esc(produitCategorieLabel(c))+'</option>').join('') + '</select></div>' +
+      '<div><label>Taux TVA % par défaut</label><input id="pTauxTva" type="number" step="0.01" min="0" style="width:100%" value="'+esc(p&&p.taux_tva_defaut!==null&&p.taux_tva_defaut!==undefined?p.taux_tva_defaut:20)+'"></div>' +
+      '<div><label>Prix de vente HT par défaut</label><input id="pPrixVente" type="number" step="0.01" min="0" style="width:100%" value="'+esc(p&&p.prix_vente_ht_defaut!==null&&p.prix_vente_ht_defaut!==undefined?p.prix_vente_ht_defaut:'')+'" placeholder="Optionnel"></div>' +
+      '<div><label><input id="pSuiviStock" type="checkbox"'+((!p||p.suivi_stock!==false)?' checked':'')+'> Suivi de stock</label>' +
+      '<label style="margin-left:14px"><input id="pActif" type="checkbox"'+((!p||p.actif!==false)?' checked':'')+'> Actif</label></div>' +
+      compteProduitField('pCompteAchat','Compte achat','Tapez 6121, 6123, 6111...') +
+      compteProduitField('pCompteVente','Compte vente','Tapez 7121, 7111...') +
+      compteProduitField('pCompteStock','Compte stock','Tapez 3121, 3123, 3151, 3111...') +
+    '</div>' +
+    '<div class="row noprint" style="margin-top:10px">' +
+      '<button class="btnG" id="btnSaveProduit" onclick="saveProduit(this)" style="flex:1;padding:12px">'+(p?'Enregistrer les modifications':'Ajouter le produit')+'</button>' +
+      (p?'<button class="btn2" onclick="nouveauProduit()">Nouveau produit</button>':'') +
+    '</div>' +
+    '<h3 style="margin-top:24px">Produits officiels</h3>' +
+    '<div class="noprint" style="margin-bottom:8px"><input id="pSearch" style="width:100%" placeholder="Rechercher un produit..." oninput="document.getElementById(\'produitsList\').innerHTML=produitsListHtml()"></div>' +
+    '<div id="produitsList">'+produitsListHtml('')+'</div>' +
+    '<h3 style="margin-top:28px">'+(d?'Modifier le dépôt':'Nouveau dépôt officiel')+'</h3>' +
+    '<div id="depotMsg"></div>' +
+    '<div class="grid2">' +
+      '<div><label>Code *</label><input id="dCodeDepot" style="width:100%" value="'+esc(d?d.code||'':'')+'" placeholder="PRINCIPAL"'+(d?' readonly':'')+'></div>' +
+      '<div><label>Nom *</label><input id="dNomDepot" style="width:100%" value="'+esc(d?d.nom||'':'')+'" placeholder="Dépôt principal officiel"></div>' +
+      '<div><label>Ville</label><input id="dVilleDepot" style="width:100%" value="'+esc(d?d.ville||'':'')+'"></div>' +
+      '<div><label>Adresse</label><input id="dAdresseDepot" style="width:100%" value="'+esc(d?d.adresse||'':'')+'"></div>' +
+      '<div><label><input id="dActifDepot" type="checkbox"'+((!d||d.actif!==false)?' checked':'')+'> Actif</label></div>' +
+    '</div>' +
+    '<div class="row noprint" style="margin-top:10px">' +
+      '<button class="btnG" id="btnSaveDepot" onclick="saveDepot(this)" style="flex:1;padding:12px">'+(d?'Enregistrer les modifications':'Ajouter le dépôt')+'</button>' +
+      (d?'<button class="btn2" onclick="nouveauDepot()">Nouveau dépôt</button>':'') +
+    '</div>' +
+    '<h3 style="margin-top:24px">Dépôts officiels</h3>' +
+    '<div id="depotsList">'+depotsListHtml()+'</div>';
+  if(p){
+    const fill=(prefix,id)=>{ if(id){ $(prefix).value=id; $(prefix+'Text').value=compteLabel(id); $(prefix+'Text').dataset.auto=''; } };
+    fill('pCompteAchat',p.compte_achat_id);
+    fill('pCompteVente',p.compte_vente_id);
+    fill('pCompteStock',p.compte_stock_id);
+    if(p.categorie==='service'){ $('pSuiviStock').checked=false; $('pSuiviStock').disabled=true; }
+  }else{
+    changeCategorieProduit();
+  }
+}
+function nouveauProduit(){ PRODUIT_EDIT_ID=null; renderProduits(); }
+function editProduit(id){ PRODUIT_EDIT_ID=id; renderProduits(); $('tab-produits').scrollIntoView({behavior:'smooth',block:'start'}); }
+function nouveauDepot(){ DEPOT_EDIT_ID=null; renderProduits(); }
+function editDepot(id){ DEPOT_EDIT_ID=id; renderProduits(); $('tab-produits').scrollIntoView({behavior:'smooth',block:'start'}); }
+async function saveProduit(btn){
+  const reference=$('pReference').value.trim();
+  const designation=$('pDesignation').value.trim();
+  const categorie=$('pCategorie').value;
+  if(!reference || !designation){ msg('produitMsg','Entrez la référence et la désignation du produit.','err'); return; }
+  const doublon=rows('compta_produits').find(x=>String(x.reference||'').toLowerCase()===reference.toLowerCase() && String(x.id)!==String(PRODUIT_EDIT_ID||''));
+  if(doublon){ msg('produitMsg','Référence déjà utilisée : '+reference,'err'); return; }
+  const compteAchat=resolveCompteProduit('pCompteAchat');
+  const compteVente=resolveCompteProduit('pCompteVente');
+  const compteStock=resolveCompteProduit('pCompteStock');
+  if($('pCompteAchatText').value.trim() && !compteAchat){ msg('produitMsg','Choisissez le compte achat dans la liste.','err'); return; }
+  if($('pCompteVenteText').value.trim() && !compteVente){ msg('produitMsg','Choisissez le compte vente dans la liste.','err'); return; }
+  if($('pCompteStockText').value.trim() && !compteStock){ msg('produitMsg','Choisissez le compte stock dans la liste.','err'); return; }
+  const suivi=categorie==='service' ? false : $('pSuiviStock').checked;
+  if((categorie==='matiere_premiere'||categorie==='emballage'||categorie==='marchandise') && !compteAchat){
+    msg('produitMsg','Compte achat obligatoire pour cette catégorie.','err'); return;
+  }
+  if(categorie==='produit_fini' && !compteVente){ msg('produitMsg','Compte vente obligatoire pour un produit fini.','err'); return; }
+  if(suivi && categorie!=='autre' && !compteStock){ msg('produitMsg','Compte stock obligatoire quand le suivi de stock est activé.','err'); return; }
+  const body={
+    reference:reference,
+    designation:designation,
+    categorie:categorie,
+    suivi_stock:suivi,
+    taux_tva_defaut:$('pTauxTva').value===''?20:num($('pTauxTva').value),
+    prix_vente_ht_defaut:$('pPrixVente').value===''?null:num($('pPrixVente').value),
+    compte_achat_id:compteAchat||null,
+    compte_vente_id:compteVente||null,
+    compte_stock_id:compteStock||null,
+    actif:$('pActif').checked
+  };
+  if(btn){ btn.disabled=true; btn.textContent='Enregistrement...'; }
+  try{
+    if(PRODUIT_EDIT_ID) await apiWrite('PATCH','compta_produits',body,'id=eq.'+encodeURIComponent(PRODUIT_EDIT_ID));
+    else await apiWrite('POST','compta_produits',body);
+    PRODUIT_EDIT_ID=null;
+    await loadAll();
+    showTab('produits',document.querySelector('nav button[data-tab="produits"]'));
+    msg('appMsg','Produit officiel enregistré : '+reference+' — '+designation,'ok');
+  }catch(e){
+    msg('produitMsg',e.message,'err');
+    if(btn){ btn.disabled=false; btn.textContent=PRODUIT_EDIT_ID?'Enregistrer les modifications':'Ajouter le produit'; }
+  }
+}
+async function deleteProduit(id){
+  const p=byId('compta_produits',id);
+  if(!p) return;
+  const utilise=rows('compta_document_lignes').some(l=>String(l.produit_id)===String(id)) ||
+    rows('compta_stock_mouvements').some(m=>String(m.produit_id)===String(id));
+  if(utilise){ msg('appMsg','Produit déjà utilisé dans un document ou un mouvement de stock : désactivez-le au lieu de le supprimer.','warn'); return; }
+  if(!confirm('Supprimer le produit '+p.reference+' — '+p.designation+' ?')) return;
+  try{
+    await apiWrite('DELETE','compta_produits',null,'id=eq.'+encodeURIComponent(id));
+    if(String(PRODUIT_EDIT_ID)===String(id)) PRODUIT_EDIT_ID=null;
+    await loadAll();
+    showTab('produits',document.querySelector('nav button[data-tab="produits"]'));
+    msg('appMsg','Produit supprimé : '+p.reference,'ok');
+  }catch(e){ msg('appMsg',e.message,'err'); }
+}
+async function saveDepot(btn){
+  const code=$('dCodeDepot').value.trim().toUpperCase();
+  const nom=$('dNomDepot').value.trim();
+  if(!/^[A-Z0-9-]{2,20}$/.test(code)){ msg('depotMsg','Code dépôt invalide : lettres majuscules, chiffres et tiret, 2 à 20 caractères.','err'); return; }
+  if(!nom){ msg('depotMsg','Entrez le nom du dépôt.','err'); return; }
+  const doublon=rows('compta_depots').find(x=>(String(x.code||'').toUpperCase()===code || String(x.nom||'').toLowerCase()===nom.toLowerCase()) && String(x.id)!==String(DEPOT_EDIT_ID||''));
+  if(doublon){ msg('depotMsg','Code ou nom de dépôt déjà utilisé.','err'); return; }
+  const body={code:code,nom:nom,ville:$('dVilleDepot').value.trim()||null,adresse:$('dAdresseDepot').value.trim()||null,actif:$('dActifDepot').checked};
+  if(btn){ btn.disabled=true; btn.textContent='Enregistrement...'; }
+  try{
+    if(DEPOT_EDIT_ID) await apiWrite('PATCH','compta_depots',body,'id=eq.'+encodeURIComponent(DEPOT_EDIT_ID));
+    else await apiWrite('POST','compta_depots',body);
+    DEPOT_EDIT_ID=null;
+    await loadAll();
+    showTab('produits',document.querySelector('nav button[data-tab="produits"]'));
+    msg('appMsg','Dépôt officiel enregistré : '+code+' — '+nom,'ok');
+  }catch(e){
+    msg('depotMsg',e.message,'err');
+    if(btn){ btn.disabled=false; btn.textContent=DEPOT_EDIT_ID?'Enregistrer les modifications':'Ajouter le dépôt'; }
+  }
+}
+async function deleteDepot(id){
+  const d=byId('compta_depots',id);
+  if(!d) return;
+  const utilise=rows('compta_document_lignes').some(l=>String(l.depot_id)===String(id)) ||
+    rows('compta_stock_mouvements').some(m=>String(m.depot_id)===String(id));
+  if(utilise){ msg('appMsg','Dépôt déjà utilisé : désactivez-le au lieu de le supprimer.','warn'); return; }
+  if(!confirm('Supprimer le dépôt '+d.code+' — '+d.nom+' ?')) return;
+  try{
+    await apiWrite('DELETE','compta_depots',null,'id=eq.'+encodeURIComponent(id));
+    if(String(DEPOT_EDIT_ID)===String(id)) DEPOT_EDIT_ID=null;
+    await loadAll();
+    showTab('produits',document.querySelector('nav button[data-tab="produits"]'));
+    msg('appMsg','Dépôt supprimé : '+d.code,'ok');
+  }catch(e){ msg('appMsg',e.message,'err'); }
 }
 
 function renderAll(){
