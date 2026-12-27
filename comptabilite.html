@@ -99,7 +99,7 @@ tr.declAlerte td{background:#fef2f2}
 <header>
   <div>
     <h1>CHIMROND SARL — Comptabilité</h1>
-    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-27 • Produits unifiés v20 • Documents compact • Arrondi HT/TVA • Régime encaissement</span></p>
+    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-27 • Produits unifiés v22 • Documents compact • Arrondi HT/TVA • Validation immédiate • Paiement immédiat • Régime encaissement</span></p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <a class="btn2 noprint" href="https://chimrond.vercel.app/index.html" style="text-decoration:none;color:#111;padding:9px 14px;border-radius:8px;font-weight:700;display:inline-block">🏠 Retour à l’accueil</a>
@@ -195,6 +195,7 @@ let DATA = {}, ERRORS = {}, SESSION = null, SYNC_GESTION = null;
 let FOURNISSEUR_FICHE_ID = undefined; let PRODUIT_EDIT_ID = null, DEPOT_EDIT_ID = null;
 let DOCUMENT_EDIT_ID = null;
 let DOC_FILTER = 'non_valides', DOC_FORM_OPEN = false, DOC_FORM_DIRTY = false;
+let PAIEMENTS_EN_VALIDATION = new Set();
 let PRODUITS_GESTION = null, PRODUITS_UNIFIES_Q = ''; // undefined = fiche fermee, null = nouveau, id = modification
 let RPC_PARAMS_CACHE = {}; let SESSION_REFRESH_PROMISE = null;
 
@@ -576,7 +577,7 @@ async function enterApp(){
 async function apiGet(table, order){
   const c = config();
   const url = c.url + '/rest/v1/' + table + '?select=*&order=' + encodeURIComponent(order) + '.asc&limit=10000';
-  const out = await authFetchJson(url, {headers:{'apikey':c.key}});
+  const out = await authFetchJson(url, {headers:{'apikey':c.key}, cache:'no-store'});
   const r = out.r, j = out.j;
   if(!r.ok) throw new Error((j && (j.message || j.hint || j.details)) || ('Erreur ' + r.status));
   return Array.isArray(j) ? j : [];
@@ -3407,13 +3408,28 @@ async function validateDocument(id, btn){
   if(!confirm('Valider ce document ? L\'écriture comptable sera générée.')) return;
   if(btn){ btn.disabled=true; btn.textContent='Validation...'; }
   try{
-    await apiWrite('POST','rpc/compta_valider_document',{
+    const resValidation=await apiWrite('POST','rpc/compta_valider_document',{
       p_document_id:id,
       p_utilisateur:(SESSION && SESSION.email) || 'Admin'
     });
     DOC_FORM_OPEN=false; DOC_FORM_DIRTY=false;
+    const resDoc=Array.isArray(resValidation)?resValidation[0]:resValidation;
+    const numeroOptimiste=(resDoc && typeof resDoc==='object' && resDoc.numero) ? resDoc.numero : (typeof resDoc==='string' ? resDoc : '');
+    if(docAValider){
+      docAValider.statut='valide';
+      if(numeroOptimiste) docAValider.numero=numeroOptimiste;
+    }
+    renderDocuments();
+    showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
+    msg('appMsg','Document validé. Synchronisation en cours...','ok');
     await loadAll();
-    const doc=byId('compta_documents',id);
+    let doc=byId('compta_documents',id);
+    if(doc && !documentEstValide(doc)){
+      doc.statut='valide';
+      if(numeroOptimiste) doc.numero=numeroOptimiste;
+      renderDocuments();
+      doc=byId('compta_documents',id);
+    }
     showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
     const numOriginalValide=numeroOriginalDepuisNotes(doc && doc.notes);
     msg('appMsg','Document validé'+(numOriginalValide ? ' : N° original '+numOriginalValide : (doc && doc.numero ? ' : '+doc.numero : ''))+'. '+(DOC_FILTER==='non_valides' ? 'Il est passé dans Validés, vous restez dans Non validés pour continuer.' : 'Vérifiez le Journal.'),'ok');
@@ -4213,6 +4229,7 @@ async function savePaiement(validateAfter){
   if(err){ msg('payMsg',err,'err'); return; }
   if(validateAfter && !confirm('Enregistrer et valider ce paiement ? L\'écriture comptable sera générée.')) return;
   btn.disabled=true; btn.textContent='Enregistrement...';
+  const autreBtn=$(validateAfter?'btnSavePay':'btnSaveValPay'); if(autreBtn) autreBtn.disabled=true;
   let created=null;
   try{
     const mode=$('pMode').value;
@@ -4252,9 +4269,18 @@ async function savePaiement(validateAfter){
       });
     }
     PAY_DOC_ID='';
+    created.statut=validateAfter?'valide':'brouillon';
+    if(!byId('compta_paiements',created.id)) rows('compta_paiements').push(created);
+    if(doc && !rows('compta_paiement_allocations').some(a=>String(a.paiement_id)===String(created.id) && String(a.document_id)===String(doc.id))){
+      rows('compta_paiement_allocations').push({paiement_id:created.id,document_id:doc.id,montant_alloue:montant});
+    }
+    updatePaiementsList(); updateDocumentsList();
+    msg('appMsg',(validateAfter?'Paiement validé':'Paiement enregistré')+'. Synchronisation en cours...','ok');
     await loadAll();
     showTab('paiements', document.querySelector('nav button[data-tab="paiements"]'));
-    const p=byId('compta_paiements',created.id);
+    let p=byId('compta_paiements',created.id);
+    if(p && validateAfter && String(p.statut)!=='valide'){ p.statut='valide'; updatePaiementsList(); updateDocumentsList(); }
+    if(!p){ rows('compta_paiements').push(created); updatePaiementsList(); p=created; }
     msg('appMsg',(validateAfter?'Paiement validé':'Paiement enregistré en brouillon')+
       (p && p.numero?' : '+p.numero:'')+' • '+fmt(montant)+
       (validateAfter?'. Vérifiez le Journal et le Reste du document.':'. Cliquez Valider pour générer l\'écriture.'),'ok');
@@ -4267,27 +4293,67 @@ async function savePaiement(validateAfter){
     }else{
       msg('payMsg',e.message,'err');
       btn.disabled=false;
+      const autreBtnErr=$(validateAfter?'btnSavePay':'btnSaveValPay'); if(autreBtnErr) autreBtnErr.disabled=false;
       btn.textContent=validateAfter?'Enregistrer + Valider':'Enregistrer en brouillon';
     }
   }
 }
 async function validatePaiement(id, btn){
+  if(PAIEMENTS_EN_VALIDATION.has(String(id))) return;
   if(!requireOnline('La validation d’un paiement')) return;
+  const paiementAvant=byId('compta_paiements',id);
+  if(paiementAvant && String(paiementAvant.statut)==='valide'){
+    updatePaiementsList();
+    msg('appMsg','Ce paiement est déjà validé.','ok');
+    return;
+  }
   if(!confirm('Valider ce paiement ? L\'écriture comptable sera générée.')) return;
-  if(btn){ btn.disabled=true; btn.textContent='Validation...'; }
+  PAIEMENTS_EN_VALIDATION.add(String(id));
+  if(btn){
+    btn.disabled=true; btn.textContent='Validation...';
+    const zone=btn.closest('.row');
+    if(zone) zone.querySelectorAll('button').forEach(b=>{ b.disabled=true; });
+  }
+  let validationReussie=false;
   try{
-    await apiWrite('POST','rpc/compta_valider_paiement',{
+    const resValidation=await apiWrite('POST','rpc/compta_valider_paiement',{
       p_paiement_id:id,
       p_utilisateur:(SESSION && SESSION.email) || 'Admin'
     });
+    validationReussie=true;
+    const resPay=Array.isArray(resValidation)?resValidation[0]:resValidation;
+    const numeroOptimiste=(resPay && typeof resPay==='object' && resPay.numero) ? resPay.numero : (typeof resPay==='string' ? resPay : '');
+    const paiementLocal=byId('compta_paiements',id);
+    if(paiementLocal){
+      paiementLocal.statut='valide';
+      if(numeroOptimiste) paiementLocal.numero=numeroOptimiste;
+    }
     PAY_DOC_ID='';
+    updatePaiementsList(); updateDocumentsList();
+    msg('appMsg','Paiement validé. Synchronisation en cours...','ok');
     await loadAll();
     showTab('paiements', document.querySelector('nav button[data-tab="paiements"]'));
-    const p=byId('compta_paiements',id);
+    let p=byId('compta_paiements',id);
+    if(p && String(p.statut)!=='valide'){
+      p.statut='valide';
+      if(numeroOptimiste) p.numero=numeroOptimiste;
+      updatePaiementsList(); updateDocumentsList();
+    }
     msg('appMsg','Paiement validé'+(p && p.numero?' : '+p.numero:'')+'. Vérifiez le Journal et le Reste du document.','ok');
   }catch(e){
-    msg('appMsg',e.message,'err');
-    if(btn){ btn.disabled=false; btn.textContent='Valider'; }
+    if(validationReussie){
+      updatePaiementsList(); updateDocumentsList();
+      msg('appMsg','Paiement validé, mais synchronisation incomplète : '+e.message,'warn');
+    }else{
+      msg('appMsg',e.message,'err');
+      if(btn){
+        btn.disabled=false; btn.textContent='Valider';
+        const zone=btn.closest('.row');
+        if(zone) zone.querySelectorAll('button').forEach(b=>{ b.disabled=false; });
+      }
+    }
+  }finally{
+    PAIEMENTS_EN_VALIDATION.delete(String(id));
   }
 }
 async function deletePaiement(id){
