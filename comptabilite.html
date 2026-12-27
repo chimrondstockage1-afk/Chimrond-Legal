@@ -97,7 +97,7 @@ tr.declAlerte td{background:#fef2f2}
 <header>
   <div>
     <h1>CHIMROND SARL — Comptabilité</h1>
-    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-26 • Produits unifiés v7 • Régime encaissement • Régularisation déduction</span></p>
+    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-26 • Produits unifiés v10 • Facture AN sans écriture achat • Régime encaissement</span></p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <a class="btn2 noprint" href="https://chimrond.vercel.app/index.html" style="text-decoration:none;color:#111;padding:9px 14px;border-radius:8px;font-weight:700;display:inline-block">🏠 Retour à l’accueil</a>
@@ -2397,7 +2397,16 @@ function updateTiersDocumentOptions(){
     }).join('');
   if(current && tiers.some(t=>String(t.id)===String(current))) sel.value=current;
 }
+function updateNumeroDocumentFields(){
+  if(!$('dType')) return;
+  const achat=$('dType').value==='facture_achat';
+  if($('dNumeroWrap')) $('dNumeroWrap').style.display=achat?'none':'';
+  if($('dNumero')) $('dNumero').disabled=achat;
+  if($('dRefLabel')) $('dRefLabel').textContent=achat?'N° facture fournisseur *':'Référence externe / Sage';
+  if($('dRef')) $('dRef').placeholder=achat?'Ex. 0144/25':'Référence Sage si différente du N° original';
+}
 function changeTypeDocumentDoc(){
+  updateNumeroDocumentFields();
   updateTiersDocumentOptions();
   document.querySelectorAll('.ligneDoc').forEach(el=>{
     const p=byId('compta_produits',resolveProduitDoc(el));
@@ -2442,7 +2451,7 @@ function ligneDocHtml(){
     '<div class="full ldDepotWrap'+(typeDef==='produit'?'':' hidden')+'"><label>Dépôt *</label><select class="ldDepot" style="width:100%">'+depotOptions+'</select></div>' +
     '<div class="full"><label>Compte *</label><input class="ldCompteText" style="width:100%" placeholder="Tapez 7111, 612, Ventes, Achats..." autocomplete="off" oninput="searchCompteDoc(this)"><input type="hidden" class="ldCompte"><div class="compteResults"></div></div>' +
     '<div><label>Quantité</label><input class="ldQte" type="number" step="0.001" min="0" inputmode="decimal" value="1" style="width:100%" oninput="calcDocument()"></div>' +
-    '<div><label>Prix unitaire HT</label><input class="ldPrix" type="number" step="0.01" min="0" inputmode="decimal" style="width:100%" oninput="calcDocument()"></div>' +
+    '<div><label>Prix unitaire HT</label><input class="ldPrix" type="number" step="0.0001" min="0" inputmode="decimal" style="width:100%" oninput="calcDocument()"></div>' +
     '<div><label>Taux TVA %</label><input class="ldTva" type="number" step="0.01" min="0" inputmode="decimal" value="20" style="width:100%" oninput="calcDocument()"></div>' +
     '<div><label>Montant HT / TVA / TTC</label><div class="ldMontants" style="padding:9px 0;font-weight:700">0,00 / 0,00 / 0,00</div></div>' +
     '</div><button class="btn2 noprint" style="margin-top:8px" onclick="this.closest(\'.ligneDoc\').remove();calcDocument()">Retirer la ligne</button></div>';
@@ -2492,10 +2501,11 @@ function renderDocuments(){
     '<div><label>Date document</label><input id="dDate" type="date" value="'+esc(dateDef)+'" style="width:100%"></div>' +
     '<div><label>Date échéance</label><input id="dEcheance" type="date" style="width:100%"></div>' +
     '<div class="full"><label id="dTiersLabel">Client *</label><select id="dTiers" style="width:100%"></select></div>' +
-    '<div><label>N° facture original</label><input id="dNumero" style="width:100%" placeholder="Facture vente 2026"></div>' +
-'<div><label>Référence externe</label><input id="dRef" style="width:100%" placeholder="N° facture fournisseur / référence Sage"></div>' +
+    '<div id="dNumeroWrap"><label>N° facture vente original</label><input id="dNumero" style="width:100%" placeholder="Facture vente 2026"></div>' +
+'<div><label id="dRefLabel">Référence externe / Sage</label><input id="dRef" style="width:100%" placeholder="Référence Sage si différente du N° original"></div>' +
     '<div><label>Notes</label><input id="dNotes" style="width:100%"></div>' +
     '<div class="full"><label><input type="checkbox" id="dTimbre" style="min-width:0;width:auto" onchange="calcDocument()"> Droit de timbre 0,25% (paiement espèces)</label></div>' +
+    '<div class="full"><label><input type="checkbox" id="dAnOuverture" style="min-width:0;width:auto"> Facture déjà dans AN / ouverture (paiement + TVA uniquement, sans écriture d\'achat/vente ni stock)</label></div>' +
     '</div>' +
     '<h3>Lignes</h3>' +
     (!nbProduits ? '<div class="warn">Aucun produit actif dans compta_produits. Les lignes Produit sont bloquées en attendant, utilisez Service, Charge, Immobilisation ou Autre.</div>' : '') +
@@ -2507,6 +2517,7 @@ function renderDocuments(){
     '<button class="btn2 hidden" id="btnCancelDocEdit" onclick="annulerModificationDocument()" style="padding:13px">Annuler la modification</button></div>' +
     '<h3 style="margin-top:26px">Documents enregistrés</h3><div id="documentsList"></div>';
   updateTiersDocumentOptions();
+  updateNumeroDocumentFields();
   addLigneDoc();
   updateDocumentsList();
 }
@@ -2525,28 +2536,32 @@ function updateDocumentsList(){
     const brouillon=documentEstBrouillon(d);
     const modifiable=brouillon && (d.type_document==='facture_achat' || d.type_document==='facture_vente');
     const valide=String(d.statut||'')==='valide';
-    const paye=docPaye(d.id), reste=docReste(d);
+    const paye=docPaye(d.id), reste=docReste(d), numAffiche=docNumero(d), anOuverture=documentEstAN(d);
     return '<div class="card" style="background:#f8fafc;margin:0 0 10px">'+
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'+
       '<b>'+dfr(d.date_document)+' • '+esc(docTypeLabel(d.type_document))+'</b>'+
-      (d.statut?'<span class="badge">'+esc(d.statut)+'</span>':'')+'</div>'+
+      (d.statut?'<span class="badge">'+esc(d.statut)+'</span>':'')+
+      (anOuverture?' <span class="badge">AN sans écriture</span>':(String(d.notes||'').includes('FACTURE ANTERIEURE')?' <span class="badge">Antérieure / ouverture</span>':''))+'</div>'+
       '<div style="margin-top:5px"><b>'+esc(d.tiers_nom_snapshot || tiersLabel(d.tiers_id) || '')+'</b></div>'+
-      '<div class="small">'+(d.numero?'Numéro : '+esc(d.numero)+' • ':'')+
-      (d.reference_externe?'Référence : '+esc(d.reference_externe)+' • ':'')+
+      '<div class="small">'+(numAffiche?(isVente(d)?'N° original : ':'Numéro interne : ')+esc(numAffiche)+' • ':'')+
+      ((d.reference_externe && d.reference_externe!==numAffiche)?'Référence : '+esc(d.reference_externe)+' • ':'')+
       'HT '+fmt(d.total_ht)+' • TVA '+fmt(d.total_tva)+' • TTC <b>'+fmt(d.total_ttc)+'</b>'+
       (num(d.droit_timbre)?' • Timbre '+fmt(d.droit_timbre):'')+'</div>'+
       (valide?'<div class="small">Total à payer <b>'+fmt(docTotal(d))+'</b> • Payé <b>'+fmt(paye)+'</b> • Reste <b>'+fmt(reste)+'</b></div>':'')+
       '<div style="margin-top:8px">'+table([['Désignation'],['Qté',1],['HT',1],['TVA',1],['TTC',1]],lignes,'')+'</div>'+
       (brouillon?'<div class="row noprint">'+(modifiable?'<button class="btn" onclick="modifierDocument(\''+esc(d.id)+'\')">Modifier</button>':'')+ 
-      '<button class="btnG" onclick="validateDocument(\''+esc(d.id)+'\',this)">Valider</button>'+
+      (anOuverture?'<button class="btnG" onclick="activerDocumentAN(\''+esc(d.id)+'\',this)">Activer pour paiement (AN)</button>':'<button class="btnG" onclick="validateDocument(\''+esc(d.id)+'\',this)">Valider</button>')+
       '<button class="btnR" onclick="deleteDocument(\''+esc(d.id)+'\')">Supprimer</button></div>':'')+
-      ((valide && reste>0.005)?'<div class="row noprint"><button class="btnG" onclick="goPaiementDocument(\''+esc(d.id)+'\')">'+(docSens(d)==='encaissement'?'💰 Encaisser':'💸 Payer')+' '+fmt(reste)+'</button></div>':'')+
+      ((valide && (reste>0.005 || (anOuverture && paye<=0.005)))?'<div class="row noprint">'+(reste>0.005?'<button class="btnG" onclick="goPaiementDocument(\''+esc(d.id)+'\')">'+(docSens(d)==='encaissement'?'💰 Encaisser':'💸 Payer')+' '+fmt(reste)+'</button>':'')+(anOuverture && paye<=0.005?'<button class="btn2" onclick="desactiverDocumentAN(\''+esc(d.id)+'\',this)">Repasser en brouillon</button>':'')+'</div>':'')+
       '</div>';
   }).join('') : '<p class="muted">Aucun document</p>';
 }
 
 function documentEstBrouillon(d){
   return String((d && d.statut) || 'brouillon').toLowerCase()==='brouillon';
+}
+function documentEstAN(d){
+  return String((d && d.notes) || '').includes('AN OUVERTURE - SANS ECRITURE');
 }
 function ensureSelectOption(sel,value,label){
   if(!sel || value===null || value===undefined || value==='') return;
@@ -2587,15 +2602,18 @@ function modifierDocument(id){
   ensureSelectOption($('dExercice'),doc.exercice_id,'Exercice du document');
   $('dExercice').value=doc.exercice_id || '';
   $('dType').value=doc.type_document;
+  updateNumeroDocumentFields();
   $('dDate').value=String(doc.date_document || '').slice(0,10);
   $('dEcheance').value=String(doc.date_echeance || '').slice(0,10);
   updateTiersDocumentOptions();
   ensureSelectOption($('dTiers'),doc.tiers_id,doc.tiers_nom_snapshot || tiersLabel(doc.tiers_id) || 'Tiers du document');
   $('dTiers').value=doc.tiers_id || '';
-  if($('dNumero')) $('dNumero').value=doc.numero || '';
-$('dRef').value=doc.reference_externe || '';
-  $('dNotes').value=doc.notes || '';
+  const numeroOriginalDoc=doc.type_document==='facture_vente' ? (numeroOriginalDepuisNotes(doc.notes) || doc.numero || '') : '';
+  if($('dNumero')) $('dNumero').value=numeroOriginalDoc;
+  $('dRef').value=(doc.reference_externe && doc.reference_externe!==numeroOriginalDoc) ? doc.reference_externe : '';
+  $('dNotes').value=notesSansNumeroOriginal(doc.notes || '').replace(/\s*\|?\s*FACTURE ANTERIEURE - OUVERTURE/i,'').replace(/\s*\|?\s*AN OUVERTURE - SANS ECRITURE/i,'').trim();
   $('dTimbre').checked=!!doc.appliquer_droit_timbre;
+  if($('dAnOuverture')) $('dAnOuverture').checked=documentEstAN(doc);
 
   $('lignesDoc').innerHTML='';
   const lignes=documentLines(doc.id);
@@ -2660,8 +2678,19 @@ async function saveDocument(){
   });
   const tot=calcDocument();
   const tiers=byId('compta_tiers',$('dTiers').value);
-const numeroOriginal=$('dNumero') ? $('dNumero').value.trim() : '';
-const numeroDoublon=numeroOriginal && rows('compta_documents').some(d=>String(d.id)!==String(editId||'') && d.type_document===$('dType').value && String(d.numero||'').trim().toLowerCase()===numeroOriginal.toLowerCase());
+const typeDoc=$('dType').value;
+  const numeroSaisi=$('dNumero') ? $('dNumero').value.trim() : '';
+  const referenceSaisie=$('dRef').value.trim();
+  const numeroOriginal=typeDoc==='facture_vente' ? numeroSaisi : '';
+  const referenceExterne=referenceSaisie || numeroSaisi || null;
+  const numeroDoublon=numeroOriginal && rows('compta_documents').some(d=>String(d.id)!==String(editId||'') && d.type_document===typeDoc && docNumero(d).trim().toLowerCase()===numeroOriginal.toLowerCase());
+  const referenceDoublon=typeDoc==='facture_achat' && referenceExterne && rows('compta_documents').some(d=>String(d.id)!==String(editId||'') && d.type_document===typeDoc && String(d.tiers_id)===String($('dTiers').value) && String(d.reference_externe||'').trim().toLowerCase()===referenceExterne.toLowerCase());
+  const exerciceDoc=byId('compta_exercices',$('dExercice').value);
+  const dateDebutExercice=exerciceDoc && exerciceDoc.date_debut ? String(exerciceDoc.date_debut).slice(0,10) : '';
+  const factureAnterieure=!!(dateDebutExercice && $('dDate').value && $('dDate').value<dateDebutExercice);
+  const anOuverture=$('dAnOuverture') ? $('dAnOuverture').checked : false;
+  const notesBase=notesSansNumeroOriginal($('dNotes').value).replace(/\s*\|?\s*FACTURE ANTERIEURE - OUVERTURE/i,'').replace(/\s*\|?\s*AN OUVERTURE - SANS ECRITURE/i,'').trim();
+  const notesDocument=[notesBase,numeroOriginal?('N° original: '+numeroOriginal):'',factureAnterieure?'FACTURE ANTERIEURE - OUVERTURE':'',anOuverture?'AN OUVERTURE - SANS ECRITURE':''].filter(Boolean).join(' | ') || null;
   const err =
     (editId && !docEdit) ? 'Document à modifier introuvable, actualisez la page.' :
     (editId && !documentEstBrouillon(docEdit)) ? 'Ce document n\'est plus en brouillon : modification impossible.' :
@@ -2674,11 +2703,16 @@ const numeroDoublon=numeroOriginal && rows('compta_documents').some(d=>String(d.
     lignes.some(l=>l.type_ligne==='produit' && !l.produit_id) ? 'Chaque ligne Produit doit avoir un produit choisi dans la liste.' :
     lignes.some(l=>l.type_ligne==='produit' && !l.depot_id) ? 'Chaque ligne Produit doit avoir un dépôt.' :
     ($('dType').value==='facture_vente' && lignes.some(l=>l.type_ligne==='charge' || l.type_ligne==='immobilisation')) ? 'Charge et Immobilisation sont interdites en facture vente.' :
-    numeroDoublon ? 'N° facture original déjà utilisé pour ce type de document : '+numeroOriginal :
+    (anOuverture && !factureAnterieure) ? 'AN / ouverture : la date du document doit être avant le début de l\'exercice.' :
+    (typeDoc==='facture_achat' && !referenceExterne) ? 'Entrez le N° de la facture fournisseur.' :
+    numeroDoublon ? 'N° facture vente original déjà utilisé : '+numeroOriginal :
+    referenceDoublon ? 'Facture fournisseur déjà enregistrée pour ce fournisseur : '+referenceExterne :
 lignes.some(l=>!l.compte_id) ? 'Chaque ligne doit avoir un compte choisi dans la liste.' :
     lignes.some(l=>l.quantite<=0) ? 'Quantité invalide.' :
     tot.ht<=0 ? 'Total HT invalide.' : '';
   if(err){ msg('docMsg',err,'err'); return; }
+  if(anOuverture && !confirm('Facture déjà dans AN : aucun achat/vente ni stock ne sera créé. Elle servira seulement au paiement et à la TVA. Enregistrer en brouillon ?')) return;
+  if(factureAnterieure && !anOuverture && !confirm('Facture antérieure à l\'exercice choisi. Vérifiez qu\'elle n\'est pas déjà comprise dans l\'ouverture fournisseur / Balance 2025, sinon l\'achat et la dette seront doublés. Enregistrer en brouillon ?')) return;
   btn.disabled=true; btn.textContent='Enregistrement...';
   let created=null;
   try{
@@ -2692,12 +2726,12 @@ lignes.some(l=>!l.compte_id) ? 'Chaque ligne doit avoir un compte choisi dans la
       tiers_ice_snapshot:tiers.ice || null,
       tiers_adresse_snapshot:tiers.adresse || null,
       tiers_ville_snapshot:tiers.ville || null,
-      numero:numeroOriginal || null,
-reference_externe:$('dRef').value.trim() || null,
+      numero:null,
+      reference_externe:referenceExterne,
       total_ht:tot.ht, total_tva:tot.tva, total_ttc:tot.ttc,
       appliquer_droit_timbre:$('dTimbre').checked,
       droit_timbre:tot.timbre, total_a_payer:tot.total,
-      notes:$('dNotes').value.trim() || null
+      notes:notesDocument
     };
     if(editId){
       const oldLines=documentLines(editId);
@@ -2743,8 +2777,49 @@ reference_externe:$('dRef').value.trim() || null,
     btn.disabled=false; btn.textContent=editId?'Enregistrer les modifications':'Enregistrer en brouillon';
   }
 }
+async function activerDocumentAN(id, btn){
+  if(DOCUMENT_EDIT_ID){ msg('appMsg','Enregistrez ou annulez d\'abord la modification du brouillon en cours.','warn'); return; }
+  const doc=byId('compta_documents',id);
+  if(!doc || !documentEstAN(doc)){ msg('appMsg','Document AN introuvable. Cochez AN / ouverture dans le brouillon puis enregistrez.','err'); return; }
+  if(!confirm('Activer cette facture AN pour le paiement ? Aucune écriture d\'achat/vente ni mouvement de stock ne sera créé. L\'AN doit déjà contenir la dette/créance et la TVA.')) return;
+  if(btn){ btn.disabled=true; btn.textContent='Activation AN...'; }
+  try{
+    const numeroAN='AN-'+(doc.reference_externe || numeroOriginalDepuisNotes(doc.notes) || doc.id);
+    const res=await apiWrite('PATCH','compta_documents',{statut:'valide',numero:numeroAN},
+      'id=eq.'+encodeURIComponent(id)+'&or=(statut.eq.brouillon,statut.is.null)');
+    const patched=Array.isArray(res)?res[0]:res;
+    if(!patched || !patched.id) throw new Error('Activation AN refusée : document plus en brouillon.');
+    await loadAll();
+    showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
+    msg('appMsg','Facture AN activée pour paiement, sans écriture d\'achat/vente. Cliquez Payer ou Encaisser.','ok');
+  }catch(e){
+    msg('appMsg',e.message,'err');
+    if(btn){ btn.disabled=false; btn.textContent='Activer pour paiement (AN)'; }
+  }
+}
+async function desactiverDocumentAN(id, btn){
+  const doc=byId('compta_documents',id);
+  if(!doc || !documentEstAN(doc)){ msg('appMsg','Document AN introuvable.','err'); return; }
+  if(docPaye(id)>0.005){ msg('appMsg','Impossible : un paiement validé est déjà lié à cette facture AN.','err'); return; }
+  if(!confirm('Repasser cette facture AN en brouillon pour la modifier ?')) return;
+  if(btn){ btn.disabled=true; btn.textContent='Retour brouillon...'; }
+  try{
+    const res=await apiWrite('PATCH','compta_documents',{statut:'brouillon',numero:null},
+      'id=eq.'+encodeURIComponent(id)+'&statut=eq.valide');
+    const patched=Array.isArray(res)?res[0]:res;
+    if(!patched || !patched.id) throw new Error('Retour en brouillon refusé.');
+    await loadAll();
+    showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
+    msg('appMsg','Facture AN repassée en brouillon.','ok');
+  }catch(e){
+    msg('appMsg',e.message,'err');
+    if(btn){ btn.disabled=false; btn.textContent='Repasser en brouillon'; }
+  }
+}
 async function validateDocument(id, btn){
   if(DOCUMENT_EDIT_ID){ msg('appMsg','Enregistrez ou annulez d\'abord la modification du brouillon en cours.','warn'); return; }
+  const docAValider=byId('compta_documents',id);
+  if(documentEstAN(docAValider)){ msg('appMsg','Document AN : utilisez Activer pour paiement (AN), pas Valider, pour ne pas créer un achat/vente en double.','warn'); return; }
   if(!confirm('Valider ce document ? L\'écriture comptable sera générée.')) return;
   if(btn){ btn.disabled=true; btn.textContent='Validation...'; }
   try{
@@ -2755,7 +2830,8 @@ async function validateDocument(id, btn){
     await loadAll();
     const doc=byId('compta_documents',id);
     showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
-    msg('appMsg','Document validé'+(doc && doc.numero ? ' : '+doc.numero : '')+'. Vérifiez le Journal.','ok');
+    const numOriginalValide=numeroOriginalDepuisNotes(doc && doc.notes);
+    msg('appMsg','Document validé'+(numOriginalValide ? ' : N° original '+numOriginalValide : (doc && doc.numero ? ' : '+doc.numero : ''))+'. Vérifiez le Journal.','ok');
   }catch(e){
     msg('appMsg',e.message,'err');
     if(btn){ btn.disabled=false; btn.textContent='Valider'; }
@@ -2923,7 +2999,9 @@ function paiementsDoc(d){
     .sort((a,b) => String(a.pay.date_paiement).localeCompare(String(b.pay.date_paiement)));
 }
 function paiementsDocPeriode(d){ return paiementsDoc(d).filter(x => inPeriod(x.pay.date_paiement)); }
-function docNumero(d){ return d.numero || (isVente(d) ? (d.reference_externe || '') : ''); }
+function numeroOriginalDepuisNotes(notes){ const m=String(notes || '').match(/N° original\s*:\s*([^|]+)/i); return m ? m[1].trim() : ''; }
+function notesSansNumeroOriginal(notes){ return String(notes || '').replace(/\s*\|?\s*N° original\s*:\s*[^|]+/i,'').trim(); }
+function docNumero(d){ return numeroOriginalDepuisNotes(d.notes) || d.numero || (isVente(d) ? (d.reference_externe || '') : ''); }
 function periodeDeclCode(){
 const d=$('fDebut').value, f=$('fFin').value;
 if(!d || !f) return '';
@@ -3193,6 +3271,8 @@ function renderDeductionTVA(){
         const ratio = totalPayer > 0 ? Math.min(p.montant / totalPayer, 1) : 0;
         const alertes = alertesBase.slice();
 if(paiementRegularisationDeduction(p.pay) && !inPeriod(p.pay.date_paiement)) alertes.push('Régularisation déduction : paiement antérieur reporté sur cette période');
+        if(String(d.date_document).slice(0,4)<String(p.pay.date_paiement).slice(0,4)) alertes.push('Facture antérieure payée sur la période');
+        if(documentEstAN(d)) alertes.push('Facture AN déjà en ouverture');
         if(ratio < 0.999) alertes.push('Paiement partiel : TVA proratisée');
         if(String(p.pay.date_paiement) < String(d.date_document).slice(0,10)) alertes.push('Payée avant la date de facture');
         if(p.pay.mode_paiement === 'espece' && p.montant > 5000) alertes.push('Espèces > 5 000 DH : vérifier la déductibilité');
@@ -3420,7 +3500,7 @@ function payDocOptions(exerciceId, sens, tiersId, selectedId){
   }).sort((a,b)=>String(a.date_document).localeCompare(String(b.date_document)));
   return '<option value="">— Sans document (avance) —</option>' + docs.map(d=>
     '<option value="'+esc(d.id)+'"'+(String(d.id)===String(selectedId)?' selected':'')+'>'+
-    esc((d.numero||docTypeLabel(d.type_document))+' • '+(d.tiers_nom_snapshot||tiersLabel(d.tiers_id))+' • Reste '+fmt(docReste(d)))+
+    esc((docNumero(d)||d.reference_externe||docTypeLabel(d.type_document))+' • '+(d.tiers_nom_snapshot||tiersLabel(d.tiers_id))+' • Reste '+fmt(docReste(d)))+
     '</option>').join('');
 }
 function refreshPayDocuments(){
@@ -3511,7 +3591,7 @@ function updatePaiementsList(){
     const allocs=rows('compta_paiement_allocations').filter(a=>String(a.paiement_id)===String(p.id));
     const allocTxt=allocs.map(a=>{
       const d=byId('compta_documents',a.document_id);
-      return (d?esc(d.numero||docTypeLabel(d.type_document)):'Document')+' : '+fmt(a.montant_alloue);
+      return (d?esc(docNumero(d)||d.reference_externe||docTypeLabel(d.type_document)):'Document')+' : '+fmt(a.montant_alloue);
     }).join(' • ');
     const brouillon=String(p.statut||'brouillon')==='brouillon';
     return '<div class="card" style="background:#f8fafc;margin:0 0 10px">'+
