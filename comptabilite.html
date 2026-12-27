@@ -99,7 +99,7 @@ tr.declAlerte td{background:#fef2f2}
 <header>
   <div>
     <h1>CHIMROND SARL — Comptabilité</h1>
-    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-27 • Produits unifiés v16 • Correction modifier brouillon • Régime encaissement</span></p>
+    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-27 • Produits unifiés v18 • Offline brouillons • Téléchargement • Régime encaissement</span></p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <a class="btn2 noprint" href="https://chimrond.vercel.app/index.html" style="text-decoration:none;color:#111;padding:9px 14px;border-radius:8px;font-weight:700;display:inline-block">🏠 Retour à l’accueil</a>
@@ -111,6 +111,8 @@ tr.declAlerte td{background:#fef2f2}
   <span id="syncText">Non connecté</span>
   <span>
     <button class="btn2" onclick="toggleConfig()">⚙ Connexion</button>
+    <button class="btn" id="btnOfflineSync" onclick="syncOfflineQueue()" style="display:none;background:#b45309">⇪ Synchroniser offline</button>
+    <button class="btn2" id="btnDownloadData" onclick="downloadInformations()" style="display:none">⬇ Télécharger les informations</button>
     <button class="btn" id="btnReload" onclick="loadAll()" style="display:none">↻ Actualiser</button>
   </span>
 </div>
@@ -223,6 +225,267 @@ function saveConfig(){
 function toggleConfig(){ $('loginCard').classList.toggle('hidden'); }
 function setSync(txt){ $('syncText').textContent = txt; }
 function msg(el, txt, cls){ $(el).innerHTML = txt ? '<div class="'+cls+'">'+esc(txt)+'</div>' : ''; }
+const OFFLINE_DATA_KEY='compta_officiel_data_cache_v1';
+const OFFLINE_QUEUE_KEY='compta_officiel_offline_documents_v1';
+let OFFLINE_MODE=false, OFFLINE_CACHE_AT='', OFFLINE_SYNCING=false;
+function isNetworkError(e){
+  return !navigator.onLine || /failed to fetch|networkerror|load failed|network request failed/i.test(String((e && e.message) || e || ''));
+}
+function offlineQueue(){
+  try{ const q=JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]'); return Array.isArray(q) ? q : []; }
+  catch(e){ return []; }
+}
+function setOfflineQueue(q){
+  localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(q));
+  updateOfflineUi();
+}
+function offlineQueueHtml(){
+  const q=offlineQueue();
+  if(!q.length) return '';
+  return '<div class="warn" style="margin:14px 0"><b>Factures offline en attente de synchronisation : '+q.length+'</b>'+
+    '<div class="small">Elles sont seulement dans cet appareil. Ne les ressaisissez pas. Synchronisez dès le retour d’internet, puis validez en ligne.</div>'+
+    q.map(item=>{
+      const p=item.payload || {};
+      return '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px solid #f59e0b">'+
+        '<span><b>'+esc(item.tiers_nom || p.tiers_nom_snapshot || '')+'</b> • '+esc(docTypeLabel(p.type_document))+' • '+dfr(p.date_document)+
+        (p.reference_externe?' • Réf. '+esc(p.reference_externe):'')+' • TTC <b>'+fmt(p.total_ttc)+'</b>'+
+        (item.erreur?'<br><span style="color:#b91c1c">'+esc(item.erreur)+'</span>':'')+'</span>'+
+        '<button class="btnR" onclick="deleteOfflineItem(\''+esc(item.local_id)+'\')">Supprimer</button></div>';
+    }).join('')+
+    '<button class="btnG" style="margin-top:10px" onclick="syncOfflineQueue()">Synchroniser maintenant</button></div>';
+}
+function updateOfflineUi(){
+  const n=offlineQueue().length;
+  const b=$('btnOfflineSync');
+  if(b){ b.style.display=n ? '' : 'none'; b.disabled=OFFLINE_SYNCING; b.textContent=OFFLINE_SYNCING ? 'Synchronisation...' : '⇪ Synchroniser offline ('+n+')'; }
+  const box=$('offlineQueueBox');
+  if(box) box.innerHTML=offlineQueueHtml();
+}
+function deleteOfflineItem(id){
+  if(!confirm('Supprimer cette facture offline non synchronisée ? Elle sera perdue.')) return;
+  setOfflineQueue(offlineQueue().filter(x=>String(x.local_id)!==String(id)));
+  msg('appMsg','Facture offline supprimée de la file locale.','warn');
+}
+function saveDataCache(){
+  try{
+    const savedAt=new Date().toISOString();
+    localStorage.setItem(OFFLINE_DATA_KEY, JSON.stringify({saved_at:savedAt,data:DATA}));
+    OFFLINE_CACHE_AT=savedAt;
+  }catch(e){
+    try{
+      const subset={};
+      ['compta_entreprise','compta_exercices','compta_journaux','compta_comptes','compta_tiers','compta_produits','compta_depots','compta_comptes_financiers','compta_documents','compta_document_lignes','compta_paiements','compta_paiement_allocations'].forEach(t=>{ subset[t]=DATA[t] || []; });
+      const savedAt=new Date().toISOString();
+      localStorage.setItem(OFFLINE_DATA_KEY, JSON.stringify({saved_at:savedAt,data:subset}));
+      OFFLINE_CACHE_AT=savedAt;
+    }catch(_){ }
+  }
+}
+function loadDataCache(){
+  try{
+    const cache=JSON.parse(localStorage.getItem(OFFLINE_DATA_KEY) || 'null');
+    if(!cache || !cache.data) return false;
+    DATA={}; ERRORS={};
+    TABLES.forEach(([t])=>{ DATA[t]=Array.isArray(cache.data[t]) ? cache.data[t] : []; });
+    OFFLINE_CACHE_AT=cache.saved_at || '';
+    return rows('compta_exercices').length>0 || rows('compta_tiers').length>0;
+  }catch(e){ return false; }
+}
+function renderLoadedData(){
+  fillExercices();
+  renderAll();
+  renderSaisie();
+  renderDocuments();
+  renderProduits();
+  renderPaiements();
+  renderSync();
+  updateOfflineUi();
+}
+function enterOfflineMode(){
+  if(!loadDataCache()) return false;
+  OFFLINE_MODE=true;
+  renderLoadedData();
+  setSync('Hors ligne • données du '+(OFFLINE_CACHE_AT ? new Date(OFFLINE_CACHE_AT).toLocaleString('fr-FR') : 'cache local')+' • '+offlineQueue().length+' facture(s) en attente');
+  msg('appMsg','Mode hors ligne : saisie de nouvelles factures en brouillon uniquement. Validation, paiements et modifications restent en ligne.','warn');
+  return true;
+}
+function requireOnline(action){
+  if(!OFFLINE_MODE && navigator.onLine) return true;
+  msg('appMsg',(action || 'Cette action')+' nécessite internet. Offline : nouvelles factures brouillon uniquement.','warn');
+  return false;
+}
+function queueOfflineDocument(payload,lignes,tiers){
+  const q=offlineQueue();
+  const item={
+    local_id:'off-'+Date.now()+'-'+Math.random().toString(36).slice(2,8),
+    created_at:new Date().toISOString(),
+    payload:payload,
+    lignes:lignes,
+    tiers_nom:tiers ? tiers.nom : (payload.tiers_nom_snapshot || ''),
+    erreur:null
+  };
+  q.push(item);
+  setOfflineQueue(q);
+  return item;
+}
+async function syncOfflineQueue(){
+  if(OFFLINE_SYNCING) return;
+  const initial=offlineQueue();
+  if(!initial.length){ msg('appMsg','Aucune facture offline en attente.','ok'); return; }
+  if(!navigator.onLine){ msg('appMsg','Toujours hors ligne : synchronisation impossible pour le moment.','warn'); return; }
+  if(!SESSION){ msg('appMsg','Reconnectez-vous avant de synchroniser les factures offline.','warn'); return; }
+  OFFLINE_SYNCING=true; updateOfflineUi();
+  let ok=0;
+  const echecs=[];
+  try{
+    await loadAll();
+    if(OFFLINE_MODE) throw new Error('Connexion Supabase impossible : les factures restent en attente.');
+    for(const item of initial){
+      let created=null;
+      try{
+        const p=item.payload || {};
+        if(p.type_document==='facture_achat' && p.reference_externe && rows('compta_documents').some(d=>d.type_document==='facture_achat' && String(d.tiers_id)===String(p.tiers_id) && String(d.reference_externe || '').trim().toLowerCase()===String(p.reference_externe).trim().toLowerCase())){
+          throw new Error('Doublon possible : facture fournisseur déjà enregistrée pour ce fournisseur : '+p.reference_externe);
+        }
+        const numOrig=numeroOriginalDepuisNotes(p.notes || '');
+        if(p.type_document==='facture_vente' && numOrig && rows('compta_documents').some(d=>d.type_document==='facture_vente' && docNumero(d).trim().toLowerCase()===numOrig.toLowerCase())){
+          throw new Error('Doublon possible : N° facture vente déjà enregistré : '+numOrig);
+        }
+        const res=await apiWrite('POST','compta_documents',p);
+        created=Array.isArray(res) ? res[0] : res;
+        if(!created || !created.id) throw new Error('Document créé sans id retourné.');
+        await apiWrite('POST','compta_document_lignes',(item.lignes || []).map(l=>Object.assign({document_id:created.id},l)));
+        setOfflineQueue(offlineQueue().filter(x=>String(x.local_id)!==String(item.local_id)));
+        ok++;
+        DATA['compta_documents'].push(created);
+      }catch(e){
+        if(created && created.id){
+          try{ await apiWrite('DELETE','compta_documents',null,'id=eq.'+encodeURIComponent(created.id)); }catch(_){ }
+        }
+        echecs.push((item.tiers_nom || 'Facture')+' : '+e.message);
+        const q=offlineQueue().map(x=>String(x.local_id)===String(item.local_id) ? Object.assign({},x,{erreur:e.message}) : x);
+        setOfflineQueue(q);
+        if(isNetworkError(e)) break;
+      }
+    }
+    await loadAll();
+    msg('appMsg','Synchronisation offline terminée : '+ok+' facture(s) envoyée(s) en brouillon'+(echecs.length ? ' • '+echecs.length+' en attente : '+echecs.join(' | ') : '. Vérifiez puis validez en ligne.'), echecs.length ? 'warn' : 'ok');
+  }catch(e){
+    msg('appMsg',e.message,'err');
+  }finally{
+    OFFLINE_SYNCING=false;
+    updateOfflineUi();
+  }
+}
+
+
+
+function csvCell(v){
+  if(v===null || v===undefined) return '';
+  const txt=(typeof v==='object') ? JSON.stringify(v) : String(v);
+  return /[";\n\r]/.test(txt) ? '"'+txt.replace(/"/g,'""')+'"' : txt;
+}
+function tableToCsv(list){
+  const rowsData=Array.isArray(list) ? list : [];
+  const keys=[];
+  rowsData.forEach(r=>{ if(r && typeof r==='object') Object.keys(r).forEach(k=>{ if(!keys.includes(k)) keys.push(k); }); });
+  if(!keys.length) return '\ufeff';
+  return '\ufeff'+keys.map(csvCell).join(';')+'\r\n'+rowsData.map(r=>keys.map(k=>csvCell(r ? r[k] : '')).join(';')).join('\r\n')+'\r\n';
+}
+const CRC32_TABLE=(()=>{ const t=[]; for(let n=0;n<256;n++){ let c=n; for(let k=0;k<8;k++) c=(c&1) ? (0xEDB88320 ^ (c>>>1)) : (c>>>1); t[n]=c>>>0; } return t; })();
+function crc32(bytes){
+  let c=0xFFFFFFFF;
+  for(let i=0;i<bytes.length;i++) c=CRC32_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c>>>8);
+  return (c ^ 0xFFFFFFFF)>>>0;
+}
+function createZipBlob(files){
+  const enc=new TextEncoder();
+  const chunks=[], central=[];
+  let offset=0;
+  const now=new Date();
+  const dosTime=((now.getHours()&31)<<11)|((now.getMinutes()&63)<<5)|((Math.floor(now.getSeconds()/2))&31);
+  const dosDate=(((Math.max(1980,now.getFullYear())-1980)&127)<<9)|(((now.getMonth()+1)&15)<<5)|(now.getDate()&31);
+  files.forEach(f=>{
+    const nameBytes=enc.encode(f.name);
+    const dataBytes=enc.encode(f.content);
+    const crc=crc32(dataBytes);
+    const local=new DataView(new ArrayBuffer(30));
+    local.setUint32(0,0x04034b50,true); local.setUint16(4,20,true); local.setUint16(6,0x0800,true);
+    local.setUint16(8,0,true); local.setUint16(10,dosTime,true); local.setUint16(12,dosDate,true);
+    local.setUint32(14,crc,true); local.setUint32(18,dataBytes.length,true); local.setUint32(22,dataBytes.length,true);
+    local.setUint16(26,nameBytes.length,true); local.setUint16(28,0,true);
+    chunks.push(new Uint8Array(local.buffer),nameBytes,dataBytes);
+    const cen=new DataView(new ArrayBuffer(46));
+    cen.setUint32(0,0x02014b50,true); cen.setUint16(4,20,true); cen.setUint16(6,20,true); cen.setUint16(8,0x0800,true);
+    cen.setUint16(10,0,true); cen.setUint16(12,dosTime,true); cen.setUint16(14,dosDate,true);
+    cen.setUint32(16,crc,true); cen.setUint32(20,dataBytes.length,true); cen.setUint32(24,dataBytes.length,true);
+    cen.setUint16(28,nameBytes.length,true); cen.setUint32(42,offset,true);
+    central.push(new Uint8Array(cen.buffer),nameBytes);
+    offset+=30+nameBytes.length+dataBytes.length;
+  });
+  const centralSize=central.reduce((a,c)=>a+c.length,0);
+  const end=new DataView(new ArrayBuffer(22));
+  end.setUint32(0,0x06054b50,true); end.setUint16(8,files.length,true); end.setUint16(10,files.length,true);
+  end.setUint32(12,centralSize,true); end.setUint32(16,offset,true);
+  return new Blob(chunks.concat(central,[new Uint8Array(end.buffer)]),{type:'application/zip'});
+}
+function downloadInformations(){
+  if(!SESSION){ msg('appMsg','Connectez-vous avant de télécharger les informations.','warn'); return; }
+  const loaded=TABLES.some(([t])=>Array.isArray(DATA[t]));
+  if(!loaded){ msg('appMsg','Aucune information chargée. Cliquez Actualiser en ligne, puis réessayez.','warn'); return; }
+  const btn=$('btnDownloadData');
+  if(btn){ btn.disabled=true; btn.textContent='Préparation du téléchargement...'; }
+  try{
+    const exportedAt=new Date();
+    const queue=offlineQueue();
+    const counts={};
+    TABLES.forEach(([t])=>{ counts[t]=rows(t).length; });
+    const sauvegarde={
+      application:'CHIMROND SARL — Comptabilité Officiel',
+      version:'v18',
+      exported_at:exportedAt.toISOString(),
+      mode:OFFLINE_MODE ? 'hors ligne (cache local)' : 'en ligne',
+      cache_at:OFFLINE_CACHE_AT || null,
+      counts:counts,
+      offline_queue_count:queue.length,
+      data:DATA,
+      offline_queue:queue
+    };
+    const readme=[
+      'CHIMROND SARL — Informations Comptabilité Officiel',
+      'Exporté le : '+exportedAt.toLocaleString('fr-FR'),
+      'Mode : '+(OFFLINE_MODE ? 'hors ligne, données du cache local du '+(OFFLINE_CACHE_AT ? new Date(OFFLINE_CACHE_AT).toLocaleString('fr-FR') : 'cache local') : 'en ligne'),
+      'Factures offline en attente : '+queue.length,
+      '',
+      'Contenu :',
+      '- sauvegarde-complete.json : toutes les informations chargées dans le programme + file offline',
+      '- factures-offline-en-attente.json : factures saisies offline non encore synchronisées',
+      '- un fichier CSV par table, ouvrable avec Excel',
+      '',
+      'Attention : fichier comptable sensible. Gardez-le dans un endroit sûr.',
+      'Ce téléchargement est une sauvegarde de consultation. Il ne restaure pas automatiquement Supabase.'
+    ].join('\r\n');
+    const files=[
+      {name:'LISEZ-MOI.txt',content:readme},
+      {name:'sauvegarde-complete.json',content:JSON.stringify(sauvegarde,null,2)},
+      {name:'factures-offline-en-attente.json',content:JSON.stringify(queue,null,2)}
+    ];
+    TABLES.forEach(([t])=>{ files.push({name:t+'.csv',content:tableToCsv(rows(t))}); });
+    const blob=createZipBlob(files);
+    const pad=n=>String(n).padStart(2,'0');
+    const filename='chimrond-officiel-informations-'+exportedAt.getFullYear()+pad(exportedAt.getMonth()+1)+pad(exportedAt.getDate())+'-'+pad(exportedAt.getHours())+pad(exportedAt.getMinutes())+'.zip';
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url; a.download=filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),4000);
+    msg('appMsg','Téléchargement préparé : '+filename+' • '+queue.length+' facture(s) offline incluse(s) dans la sauvegarde.','ok');
+  }catch(e){
+    msg('appMsg','Téléchargement impossible : '+e.message,'err');
+  }finally{
+    if(btn){ btn.disabled=false; btn.textContent='⬇ Télécharger les informations'; }
+  }
+}
 
 async function authRequest(path, body){
   const c = saveConfig();
@@ -256,7 +519,7 @@ async function login(){
     saveSession(j);
     $('password').value = '';
     await enterApp();
-  }catch(e){ msg('loginMsg', e.message, 'err'); }
+  }catch(e){ if(isNetworkError(e) && SESSION && SESSION.access_token){ await enterApp(); } else { msg('loginMsg', e.message, 'err'); } }
   btn.disabled = false; btn.textContent = 'Se connecter';
 }
 async function refreshSession(){
@@ -292,16 +555,19 @@ async function authFetchJson(url, options){
   return out;
 }
 function logout(){
+  const nbOffline=offlineQueue().length;
+  if(nbOffline && !confirm(nbOffline+' facture(s) offline sont encore en attente dans cet appareil. Déconnexion quand même ? Vous devrez vous reconnecter sur ce même appareil pour les synchroniser.')) return;
+  localStorage.removeItem(OFFLINE_DATA_KEY);
   SESSION = null; DATA = {}; ERRORS = {}; SYNC_GESTION = null; PRODUITS_GESTION = null; PRODUITS_UNIFIES_Q = '';
   FOURNISSEUR_FICHE_ID = undefined; DOCUMENT_EDIT_ID = null; RPC_PARAMS_CACHE = {};
   localStorage.removeItem('compta_officiel_session');
   $('app').classList.add('hidden'); $('loginCard').classList.remove('hidden');
-  $('btnLogout').style.display = 'none'; $('btnReload').style.display = 'none';
+  $('btnLogout').style.display = 'none'; $('btnReload').style.display = 'none'; if($('btnDownloadData')) $('btnDownloadData').style.display='none'; updateOfflineUi();
   setSync('Non connecté');
 }
 async function enterApp(){
   $('loginCard').classList.add('hidden'); $('app').classList.remove('hidden');
-  $('btnLogout').style.display = ''; $('btnReload').style.display = '';
+  $('btnLogout').style.display = ''; $('btnReload').style.display = ''; if($('btnDownloadData')) $('btnDownloadData').style.display='';
   setSync('Connecté : ' + (SESSION.email || ''));
   await loadAll();
 }
@@ -315,9 +581,18 @@ async function apiGet(table, order){
 }
 async function loadAll(){
   if(!SESSION) return;
+  if(!navigator.onLine){
+    if(enterOfflineMode()) return;
+    setSync('Hors ligne • aucun cache local');
+    msg('appMsg','Hors ligne et aucun cache local. Connectez-vous une première fois en ligne sur cet appareil pour préparer le mode offline.','err');
+    return;
+  }
   if(Date.now() > (SESSION.expires_at || 0) - 60000){
     const ok = await ensureSessionFresh(true);
-    if(!ok){ logout(); msg('loginMsg','Session expirée, reconnectez-vous.','warn'); return; }
+    if(!ok){
+      if(enterOfflineMode()) return;
+      logout(); msg('loginMsg','Session expirée, reconnectez-vous.','warn'); return;
+    }
   }
   setSync('Chargement...');
   const results = await Promise.allSettled(TABLES.map(([t,o]) => apiGet(t,o)));
@@ -327,16 +602,16 @@ async function loadAll(){
     if(r.status === 'fulfilled') DATA[t] = r.value;
     else { DATA[t] = []; ERRORS[t] = r.reason.message; }
   });
-  fillExercices();
-  renderAll();
-  renderSaisie();
-  renderDocuments();
-  renderProduits();
-  renderPaiements();
-  renderSync();
   const nbErr = Object.keys(ERRORS).length;
+  if(nbErr===TABLES.length && enterOfflineMode()) return;
+  OFFLINE_MODE=false;
+  renderLoadedData();
+  if(nbErr===0) saveDataCache();
+  const nbOffline=offlineQueue().length;
   setSync((nbErr ? 'Connecté avec ' + nbErr + ' table(s) en erreur • ' : 'En ligne • ') +
-    new Date().toLocaleString('fr-FR') + ' • ' + (SESSION.email || ''));
+    new Date().toLocaleString('fr-FR') + ' • ' + (SESSION.email || '') +
+    (nbOffline ? ' • '+nbOffline+' facture(s) offline en attente' : ''));
+  updateOfflineUi();
 }
 function fillExercices(){
   const sel = $('fExercice'), old = sel.value;
@@ -2220,6 +2495,7 @@ async function apiRpcFournisseur(fn,valeurs,codeCompte){
   return Array.isArray(j) ? j[0] : j;
 }
 async function saveFicheFournisseur(){
+  if(!requireOnline('La fiche fournisseur')) return;
   const id=FOURNISSEUR_FICHE_ID;
   if(id===undefined) return;
   const val=field=>{ const el=$(field); return el ? el.value.trim() : ''; };
@@ -2590,11 +2866,13 @@ function renderDocuments(){
     '<p id="docTotaux" style="margin:12px 0"></p>' +
     '<div class="row noprint" style="align-items:stretch"><button class="btnG" id="btnSaveDoc" onclick="saveDocument()" style="flex:1;padding:13px">Enregistrer en brouillon</button>' +
     '<button class="btn2 hidden" id="btnCancelDocEdit" onclick="annulerModificationDocument()" style="padding:13px">Annuler la modification</button></div>' +
+    '<div id="offlineQueueBox"></div>' +
     '<h3 style="margin-top:26px">Documents enregistrés</h3><div id="documentsList"></div>';
   updateTiersDocumentOptions();
   updateNumeroDocumentFields();
   addLigneDoc();
   updateDocumentsList();
+  updateOfflineUi();
 }
 function updateDocumentsList(){
   if(!$('documentsList')) return;
@@ -2658,6 +2936,7 @@ function annulerModificationDocument(){
   msg('appMsg','Modification annulée. Le brouillon enregistré n\'a pas été changé.','ok');
 }
 function modifierDocument(id){
+  if(!requireOnline('La modification d’un brouillon existant')) return;
   const doc=byId('compta_documents',id);
   if(!doc){ msg('appMsg','Document introuvable, actualisez la page.','err'); return; }
   if(!documentEstBrouillon(doc)){
@@ -2761,8 +3040,9 @@ const typeDoc=$('dType').value;
   const referenceSaisie=$('dRef').value.trim();
   const numeroOriginal=typeDoc==='facture_vente' ? numeroSaisi : '';
   const referenceExterne=referenceSaisie || numeroSaisi || null;
-  const numeroDoublon=numeroOriginal && rows('compta_documents').some(d=>String(d.id)!==String(editId||'') && d.type_document===typeDoc && docNumero(d).trim().toLowerCase()===numeroOriginal.toLowerCase());
-  const referenceDoublon=typeDoc==='facture_achat' && referenceExterne && rows('compta_documents').some(d=>String(d.id)!==String(editId||'') && d.type_document===typeDoc && String(d.tiers_id)===String($('dTiers').value) && String(d.reference_externe||'').trim().toLowerCase()===referenceExterne.toLowerCase());
+  const queuePayloads=offlineQueue().map(x=>x.payload || {});
+  const numeroDoublon=numeroOriginal && (rows('compta_documents').some(d=>String(d.id)!==String(editId||'') && d.type_document===typeDoc && docNumero(d).trim().toLowerCase()===numeroOriginal.toLowerCase()) || queuePayloads.some(d=>d.type_document===typeDoc && numeroOriginalDepuisNotes(d.notes || '').trim().toLowerCase()===numeroOriginal.toLowerCase()));
+  const referenceDoublon=typeDoc==='facture_achat' && referenceExterne && (rows('compta_documents').some(d=>String(d.id)!==String(editId||'') && d.type_document===typeDoc && String(d.tiers_id)===String($('dTiers').value) && String(d.reference_externe||'').trim().toLowerCase()===referenceExterne.toLowerCase()) || queuePayloads.some(d=>d.type_document===typeDoc && String(d.tiers_id)===String($('dTiers').value) && String(d.reference_externe||'').trim().toLowerCase()===referenceExterne.toLowerCase()));
   const exerciceDoc=byId('compta_exercices',$('dExercice').value);
   const dateDebutExercice=exerciceDoc && exerciceDoc.date_debut ? String(exerciceDoc.date_debut).slice(0,10) : '';
   const factureAnterieure=!!(dateDebutExercice && $('dDate').value && $('dDate').value<dateDebutExercice);
@@ -2791,10 +3071,11 @@ lignes.some(l=>!l.compte_id) ? 'Chaque ligne doit avoir un compte choisi dans la
     (lienPiece && !/^https?:\/\//i.test(lienPiece)) ? 'Lien Drive invalide : il doit commencer par https://' :
     tot.ht<=0 ? 'Total HT invalide.' : '';
   if(err){ msg('docMsg',err,'err'); return; }
+  if(editId && (OFFLINE_MODE || !navigator.onLine)){ msg('docMsg','Modification d’un brouillon existant impossible hors ligne. Reconnectez-vous pour enregistrer cette modification.','err'); return; }
   if(anOuverture && !confirm('Facture déjà dans AN : aucun achat/vente ni stock ne sera créé. Elle servira seulement au paiement et à la TVA. Enregistrer en brouillon ?')) return;
   if(factureAnterieure && !anOuverture && !confirm('Facture antérieure à l\'exercice choisi. Vérifiez qu\'elle n\'est pas déjà comprise dans l\'ouverture fournisseur / Balance 2025, sinon l\'achat et la dette seront doublés. Enregistrer en brouillon ?')) return;
   btn.disabled=true; btn.textContent='Enregistrement...';
-  let created=null;
+  let created=null, payloadOffline=null;
   try{
     const payload={
       exercice_id:$('dExercice').value,
@@ -2814,6 +3095,15 @@ lignes.some(l=>!l.compte_id) ? 'Chaque ligne doit avoir un compte choisi dans la
       notes:notesDocument
     };
     if(lienPiece || rows('compta_documents').some(d=>Object.prototype.hasOwnProperty.call(d,'lien_piece_url'))) payload.lien_piece_url=lienPiece || null;
+    payloadOffline=payload;
+    if(!editId && (OFFLINE_MODE || !navigator.onLine)){
+      queueOfflineDocument(payload,lignes,tiers);
+      DOCUMENT_EDIT_ID=null;
+      renderDocuments();
+      showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
+      msg('appMsg','Facture enregistrée OFFLINE en attente de synchronisation : '+(tiers ? tiers.nom : '')+' • TTC '+fmt(tot.ttc)+'. Ne la ressaisissez pas.','warn');
+      return;
+    }
     if(editId){
       const oldLines=documentLines(editId);
       const resPatch=await apiWrite('PATCH','compta_documents',
@@ -2853,6 +3143,14 @@ lignes.some(l=>!l.compte_id) ? 'Chaque ligne doit avoir un compte choisi dans la
     showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
     msg('appMsg',(editId?'Brouillon modifié : TTC ':'Document enregistré en brouillon : TTC ')+fmt(tot.ttc),'ok');
   }catch(e){
+    if(!editId && !created && payloadOffline && isNetworkError(e)){
+      queueOfflineDocument(payloadOffline,lignes,tiers);
+      DOCUMENT_EDIT_ID=null;
+      renderDocuments();
+      showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
+      msg('appMsg','Connexion perdue : facture gardée OFFLINE en attente de synchronisation : '+(tiers ? tiers.nom : '')+' • TTC '+fmt(tot.ttc)+'. Ne la ressaisissez pas.','warn');
+      return;
+    }
     if(created && created.id){
       try{ await apiWrite('DELETE','compta_documents',null,'id=eq.'+encodeURIComponent(created.id)); }catch(_){}
     }
@@ -2861,6 +3159,7 @@ lignes.some(l=>!l.compte_id) ? 'Chaque ligne doit avoir un compte choisi dans la
   }
 }
 async function activerDocumentAN(id, btn){
+  if(!requireOnline('L’activation AN')) return;
   if(DOCUMENT_EDIT_ID){ msg('appMsg','Enregistrez ou annulez d\'abord la modification du brouillon en cours.','warn'); return; }
   const doc=byId('compta_documents',id);
   if(!doc || !documentEstAN(doc)){ msg('appMsg','Document AN introuvable. Cochez AN / ouverture dans le brouillon puis enregistrez.','err'); return; }
@@ -2932,6 +3231,7 @@ async function desactiverDocumentAN(id, btn){
   }
 }
 async function validateDocument(id, btn){
+  if(!requireOnline('La validation d’un document')) return;
   if(DOCUMENT_EDIT_ID){ msg('appMsg','Enregistrez ou annulez d\'abord la modification du brouillon en cours.','warn'); return; }
   const docAValider=byId('compta_documents',id);
   if(documentEstAN(docAValider)){ msg('appMsg','Document AN : utilisez Activer pour paiement (AN), pas Valider, pour ne pas créer un achat/vente en double.','warn'); return; }
@@ -2953,6 +3253,7 @@ async function validateDocument(id, btn){
   }
 }
 async function deleteDocument(id){
+  if(!requireOnline('La suppression d’un document')) return;
   if(DOCUMENT_EDIT_ID){ msg('appMsg','Enregistrez ou annulez d\'abord la modification du brouillon en cours.','warn'); return; }
   if(!confirm('Supprimer ce document brouillon et ses lignes ?')) return;
   try{
@@ -3726,6 +4027,7 @@ function updatePaiementsList(){
   }).join('') : '<p class="muted">Aucun paiement</p>';
 }
 async function savePaiement(validateAfter){
+  if(!requireOnline('L’enregistrement d’un paiement')) return;
   const btn=$(validateAfter?'btnSaveValPay':'btnSavePay');
   const doc=byId('compta_documents',$('pDocument').value);
   const montant=Math.round(num($('pMontant').value)*100)/100;
@@ -3800,6 +4102,7 @@ async function savePaiement(validateAfter){
   }
 }
 async function validatePaiement(id, btn){
+  if(!requireOnline('La validation d’un paiement')) return;
   if(!confirm('Valider ce paiement ? L\'écriture comptable sera générée.')) return;
   if(btn){ btn.disabled=true; btn.textContent='Validation...'; }
   try{
@@ -3967,6 +4270,7 @@ function renderSaisie(){
   updateTiersComptePreview();
 }
 async function saveEcriture(valider){
+  if(!requireOnline('La saisie d’écriture')) return;
   const btnB=$('btnSaveEcritureBrouillon');
   const btnV=$('btnSaveEcritureValider');
   const lignes=[];
@@ -4218,6 +4522,7 @@ function updateTiersComptePreview(){
   box.innerHTML = parts.length ? parts.join('<br>') : 'Aucun compte automatique pour le type Autre.';
 }
 async function saveTiers(){
+  if(!requireOnline('La création d’un tiers')) return;
   const nom = $('tNom').value.trim();
   const type = $('tType').value;
   if(!nom){ msg('tiersMsg','Entrez le nom du tiers.','err'); return; }
@@ -4259,6 +4564,7 @@ async function saveTiers(){
   }
 }
 async function saveCompte(){
+  if(!requireOnline('La création d’un compte')) return;
   const code=$('cCode').value.trim(), libelle=$('cLibelle').value.trim();
   if(!code || !libelle){ msg('compteMsg','Entrez le code et le libellé.','err'); return; }
   try{
@@ -5294,6 +5600,7 @@ function editProduit(id){ PRODUIT_EDIT_ID=id; renderProduits(); $('tab-produits'
 function nouveauDepot(){ DEPOT_EDIT_ID=null; renderProduits(); }
 function editDepot(id){ DEPOT_EDIT_ID=id; renderProduits(); $('tab-produits').scrollIntoView({behavior:'smooth',block:'start'}); }
 async function saveProduit(btn){
+  if(!requireOnline('La création/modification d’un produit')) return;
   const reference=$('pReference').value.trim();
   const designation=$('pDesignation').value.trim();
   const categorie=$('pCategorie').value;
@@ -5353,6 +5660,7 @@ async function deleteProduit(id){
   }catch(e){ msg('appMsg',e.message,'err'); }
 }
 async function saveDepot(btn){
+  if(!requireOnline('La création/modification d’un dépôt')) return;
   const code=$('dCodeDepot').value.trim().toUpperCase();
   const nom=$('dNomDepot').value.trim();
   if(!/^[A-Z0-9-]{2,20}$/.test(code)){ msg('depotMsg','Code dépôt invalide : lettres majuscules, chiffres et tiret, 2 à 20 caractères.','err'); return; }
@@ -5394,14 +5702,30 @@ function renderAll(){
   renderCards(); renderDashboard(); renderJournal(); renderGrandLivre(); renderLettrage();
   renderBalance(); renderPlan(); renderTiers(); renderDeclarations(); renderEtatVentes(); renderDeductionTVA(); updateDocumentsList(); updatePaiementsList(); updateSyncPreview();
 }
+window.addEventListener('online', ()=>{
+  const n=offlineQueue().length;
+  if(n) msg('appMsg','Internet revenu : '+n+' facture(s) offline en attente. Cliquez Synchroniser offline.','warn');
+  updateOfflineUi();
+});
+window.addEventListener('offline', ()=>{
+  if(SESSION && DATA && rows('compta_exercices').length){
+    OFFLINE_MODE=true;
+    setSync('Hors ligne • '+offlineQueue().length+' facture(s) en attente');
+    msg('appMsg','Connexion perdue : nouvelles factures brouillon offline uniquement.','warn');
+  }
+});
 window.addEventListener('load', async ()=>{
+  if('serviceWorker' in navigator){
+    try{ await navigator.serviceWorker.register('sw.js'); }catch(e){ }
+  }
   $('sbUrl').value = localStorage.getItem('compta_officiel_sb_url') || '';
   $('sbKey').value = localStorage.getItem('compta_officiel_sb_key') || '';
   try{ SESSION = JSON.parse(localStorage.getItem('compta_officiel_session') || 'null'); }catch(e){ SESSION=null; }
+  updateOfflineUi();
   if(SESSION && SESSION.access_token){
-    if(Date.now() > (SESSION.expires_at || 0) - 60000){
+    if(navigator.onLine && Date.now() > (SESSION.expires_at || 0) - 60000){
       const ok = await ensureSessionFresh(true);
-      if(!ok){ logout(); return; }
+      if(!ok && !localStorage.getItem(OFFLINE_DATA_KEY)){ logout(); return; }
     }
     await enterApp();
   }
