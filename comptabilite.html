@@ -97,7 +97,7 @@ tr.declAlerte td{background:#fef2f2}
 <header>
   <div>
     <h1>CHIMROND SARL — Comptabilité</h1>
-    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-26 • Produits unifiés v10 • Facture AN sans écriture achat • Régime encaissement</span></p>
+    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-26 • Produits unifiés v11 • Paiement facture AN • Régime encaissement</span></p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <a class="btn2 noprint" href="https://chimrond.vercel.app/index.html" style="text-decoration:none;color:#111;padding:9px 14px;border-radius:8px;font-weight:700;display:inline-block">🏠 Retour à l’accueil</a>
@@ -2535,7 +2535,7 @@ function updateDocumentsList(){
       '<td class="num">'+fmt(l.montant_tva)+'</td><td class="num">'+fmt(l.montant_ttc)+'</td></tr>');
     const brouillon=documentEstBrouillon(d);
     const modifiable=brouillon && (d.type_document==='facture_achat' || d.type_document==='facture_vente');
-    const valide=String(d.statut||'')==='valide';
+    const valide=documentEstValide(d);
     const paye=docPaye(d.id), reste=docReste(d), numAffiche=docNumero(d), anOuverture=documentEstAN(d);
     return '<div class="card" style="background:#f8fafc;margin:0 0 10px">'+
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'+
@@ -3492,7 +3492,7 @@ function modeLabel(v){
 }
 function payDocOptions(exerciceId, sens, tiersId, selectedId){
   const docs=rows('compta_documents').filter(d=>{
-    if(String(d.statut)!=='valide') return false;
+    if(!documentEstValide(d)) return false;
     if(exerciceId && String(d.exercice_id)!==String(exerciceId)) return false;
     if(sens && docSens(d)!==sens) return false;
     if(tiersId && String(d.tiers_id)!==String(tiersId)) return false;
@@ -3500,7 +3500,7 @@ function payDocOptions(exerciceId, sens, tiersId, selectedId){
   }).sort((a,b)=>String(a.date_document).localeCompare(String(b.date_document)));
   return '<option value="">— Sans document (avance) —</option>' + docs.map(d=>
     '<option value="'+esc(d.id)+'"'+(String(d.id)===String(selectedId)?' selected':'')+'>'+
-    esc((docNumero(d)||d.reference_externe||docTypeLabel(d.type_document))+' • '+(d.tiers_nom_snapshot||tiersLabel(d.tiers_id))+' • Reste '+fmt(docReste(d)))+
+    esc((documentEstAN(d)?'AN • ':'')+(docNumero(d)||d.reference_externe||docTypeLabel(d.type_document))+' • '+(d.tiers_nom_snapshot||tiersLabel(d.tiers_id))+' • Reste '+fmt(docReste(d)))+
     '</option>').join('');
 }
 function refreshPayDocuments(){
@@ -3533,7 +3533,7 @@ function renderPaiements(){
                   : (ex.find(e=>String(e.id)===exSel) || ex[0]);
   const sens=doc ? docSens(doc) : 'encaissement';
   const tiersId=doc ? doc.tiers_id : '';
-  const dateDef=doc ? String(doc.date_document).slice(0,10) : new Date().toISOString().slice(0,10);
+  const dateDef=doc ? ((documentEstAN(doc) && exObj && exObj.date_debut) ? String(exObj.date_debut).slice(0,10) : String(doc.date_document).slice(0,10)) : new Date().toISOString().slice(0,10);
   const tiers=rows('compta_tiers').slice().sort((a,b)=>String(a.nom).localeCompare(String(b.nom)));
   const comptesFin=rows('compta_comptes_financiers').filter(c=>c.actif!==false)
     .sort((a,b)=>String(a.nom).localeCompare(String(b.nom)));
