@@ -99,7 +99,7 @@ tr.declAlerte td{background:#fef2f2}
 <header>
   <div>
     <h1>CHIMROND SARL — Comptabilité</h1>
-    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-27 • Produits unifiés v18 • Offline brouillons • Téléchargement • Régime encaissement</span></p>
+    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-27 • Produits unifiés v19 • Documents compact • TVA groupée • Régime encaissement</span></p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <a class="btn2 noprint" href="https://chimrond.vercel.app/index.html" style="text-decoration:none;color:#111;padding:9px 14px;border-radius:8px;font-weight:700;display:inline-block">🏠 Retour à l’accueil</a>
@@ -194,6 +194,7 @@ const TABLES = [
 let DATA = {}, ERRORS = {}, SESSION = null, SYNC_GESTION = null;
 let FOURNISSEUR_FICHE_ID = undefined; let PRODUIT_EDIT_ID = null, DEPOT_EDIT_ID = null;
 let DOCUMENT_EDIT_ID = null;
+let DOC_FILTER = 'non_valides', DOC_FORM_OPEN = false, DOC_FORM_DIRTY = false;
 let PRODUITS_GESTION = null, PRODUITS_UNIFIES_Q = ''; // undefined = fiche fermee, null = nouveau, id = modification
 let RPC_PARAMS_CACHE = {}; let SESSION_REFRESH_PROMISE = null;
 
@@ -568,6 +569,7 @@ function logout(){
 async function enterApp(){
   $('loginCard').classList.add('hidden'); $('app').classList.remove('hidden');
   $('btnLogout').style.display = ''; $('btnReload').style.display = ''; if($('btnDownloadData')) $('btnDownloadData').style.display='';
+  DOC_FILTER='non_valides'; DOC_FORM_OPEN=false; DOC_FORM_DIRTY=false;
   setSync('Connecté : ' + (SESSION.email || ''));
   await loadAll();
 }
@@ -2653,6 +2655,12 @@ function chooseProduitDoc(btn){
   changeTypeLigneDoc(typeSel);
   if(p.taux_tva_defaut!==null && p.taux_tva_defaut!==undefined && p.taux_tva_defaut!==''){
     box.querySelector('.ldTva').value=p.taux_tva_defaut;
+    const principal=$('dTvaPrincipal') ? num($('dTvaPrincipal').value) : 20;
+    const isException=num(p.taux_tva_defaut)!==principal;
+    const chk=box.querySelector('.ldTvaException');
+    if(chk) chk.checked=isException;
+    const wrap=box.querySelector('.ldTvaWrap');
+    if(wrap) wrap.classList.toggle('hidden', !isException);
   }
   appliquerCompteProduitDoc(box,p);
   calcDocument();
@@ -2746,46 +2754,67 @@ function ligneDocHtml(){
   const depotOptions=depots.length
     ? depots.map(d=>'<option value="'+esc(d.id)+'"'+(depotDef && String(d.id)===String(depotDef.id)?' selected':'')+'>'+esc((d.code||'')+' - '+(d.nom||''))+'</option>').join('')
     : '<option value="">Aucun dépôt</option>';
-  return '<div class="ligneDoc card" style="margin:0 0 8px;background:#f8fafc">' +
+  const tvaDef=$('dTvaPrincipal') ? $('dTvaPrincipal').value : 20;
+  const detailsOpen=typeDef!=='produit';
+  return '<div class="ligneDoc card" style="margin:0 0 8px;background:#f8fafc;padding:10px">' +
     '<div class="grid2">' +
-    '<div class="full"><label>Type de ligne</label><select class="ldType" style="width:100%" onchange="changeTypeLigneDoc(this)">'+typeOptions+'</select></div>' +
     '<div class="full ldProduitWrap'+((typeDef==='produit' || typeDef==='service')?'':' hidden')+'"><label class="ldProduitLabel">'+(typeDef==='produit'?'Produit *':'Produit (optionnel)')+'</label><input class="ldProduitText" style="width:100%" placeholder="Tapez la référence ou la désignation..." autocomplete="off" oninput="searchProduitDoc(this)" onfocus="searchProduitDoc(this,true)"><input type="hidden" class="ldProduit"><div class="produitResults"></div></div>' +
+    '<div><label>Quantité</label><input class="ldQte" type="number" step="0.001" min="0" inputmode="decimal" value="1" style="width:100%" oninput="calcDocument()"></div>' +
+    '<div><label>Prix unitaire HT</label><input class="ldPrix" type="number" step="0.0001" min="0" inputmode="decimal" style="width:100%" oninput="calcDocument()"></div>' +
+    '<div class="full"><label>Montant HT</label><div class="ldMontants" style="padding:6px 0;font-weight:700">0,00</div></div>' +
+    '</div>' +
+    '<div class="ldDetails'+(detailsOpen?'':' hidden')+'" style="margin-top:8px;border-top:1px solid #e2e8f0;padding-top:8px"><div class="grid2">' +
+    '<div class="full"><label>Type de ligne</label><select class="ldType" style="width:100%" onchange="changeTypeLigneDoc(this)">'+typeOptions+'</select></div>' +
     '<div><label>Référence</label><input class="ldRef" style="width:100%"></div>' +
     '<div><label>Désignation *</label><input class="ldDesignation" style="width:100%"></div>' +
     '<div class="full ldDepotWrap'+(typeDef==='produit'?'':' hidden')+'"><label>Dépôt *</label><select class="ldDepot" style="width:100%">'+depotOptions+'</select></div>' +
     '<div class="full"><label>Compte *</label><input class="ldCompteText" style="width:100%" placeholder="Tapez 7111, 612, Ventes, Achats..." autocomplete="off" oninput="searchCompteDoc(this)"><input type="hidden" class="ldCompte"><div class="compteResults"></div></div>' +
-    '<div><label>Quantité</label><input class="ldQte" type="number" step="0.001" min="0" inputmode="decimal" value="1" style="width:100%" oninput="calcDocument()"></div>' +
-    '<div><label>Prix unitaire HT</label><input class="ldPrix" type="number" step="0.0001" min="0" inputmode="decimal" style="width:100%" oninput="calcDocument()"></div>' +
-    '<div><label>Taux TVA %</label><input class="ldTva" type="number" step="0.01" min="0" inputmode="decimal" value="20" style="width:100%" oninput="calcDocument()"></div>' +
-    '<div><label>Montant HT / TVA / TTC</label><div class="ldMontants" style="padding:9px 0;font-weight:700">0,00 / 0,00 / 0,00</div></div>' +
-    '</div><button class="btn2 noprint" style="margin-top:8px" onclick="this.closest(\'.ligneDoc\').remove();calcDocument()">Retirer la ligne</button></div>';
+    '<div class="full"><label><input type="checkbox" class="ldTvaException" style="min-width:0;width:auto" onchange="toggleTvaException(this)"> Exception TVA pour cette ligne</label></div>' +
+    '<div class="ldTvaWrap hidden"><label>Taux TVA exception %</label><input class="ldTva" type="number" step="0.01" min="0" inputmode="decimal" value="'+esc(tvaDef)+'" style="width:100%" oninput="calcDocument()"></div>' +
+    '</div></div>' +
+    '<div class="row noprint" style="margin-top:8px"><button class="btn2" onclick="toggleLigneDetails(this)">'+(detailsOpen?'Masquer détails':'Détails')+'</button>' +
+    '<button class="btn2" onclick="this.closest(\'.ligneDoc\').remove();calcDocument()">Retirer la ligne</button></div></div>';
 }
 function addLigneDoc(){
   $('lignesDoc').insertAdjacentHTML('beforeend', ligneDocHtml());
   calcDocument();
 }
 function calcDocument(){
-  let ht=0, tva=0, ttc=0;
+  const items=[];
   document.querySelectorAll('.ligneDoc').forEach(el=>{
     const q=num(el.querySelector('.ldQte').value);
     const pu=num(el.querySelector('.ldPrix').value);
     const taux=num(el.querySelector('.ldTva').value);
     const mht=Math.round(q*pu*100)/100;
-    const mtva=Math.round(mht*taux)/100;
-    const mttc=Math.round((mht+mtva)*100)/100;
-    el.querySelector('.ldMontants').textContent=fmt(mht)+' / '+fmt(mtva)+' / '+fmt(mttc);
-    ht+=mht; tva+=mtva; ttc+=mttc;
+    items.push({el:el,mht:mht,taux:taux});
   });
-  ht=Math.round(ht*100)/100; tva=Math.round(tva*100)/100; ttc=Math.round(ttc*100)/100;
+  const mtvas=allouerTvaGroupee(items);
+  let ht=0, tva=0;
+  const bases={};
+  items.forEach((it,i)=>{
+    it.el.querySelector('.ldMontants').textContent=fmt(it.mht);
+    ht+=it.mht; tva+=mtvas[i];
+    bases[String(it.taux)]=(bases[String(it.taux)] || 0)+it.mht;
+  });
+  ht=Math.round(ht*100)/100; tva=Math.round(tva*100)/100;
+  const ttc=Math.round((ht+tva)*100)/100;
   const timbreEl=$('dTimbre');
   const timbre=(timbreEl && timbreEl.checked) ? Math.round(ttc*0.25)/100 : 0;
   if($('docTotaux')){
-    $('docTotaux').innerHTML='<b>HT : '+fmt(ht)+'</b> &nbsp; <b>TVA : '+fmt(tva)+'</b> &nbsp; <b>TTC : '+fmt(ttc)+'</b>'+
+    const principal=$('dTvaPrincipal') ? num($('dTvaPrincipal').value) : 20;
+    const tauxList=Object.keys(bases).filter(k=>Math.abs(bases[k])>0.004).sort((a,b)=>num(b)-num(a));
+    let tvaTxt='';
+    if(tauxList.length<=1){
+      const taux=tauxList.length ? num(tauxList[0]) : principal;
+      tvaTxt='<b>TVA '+fmt(taux)+'% : '+fmt(tva)+'</b>';
+    }else{
+      tvaTxt=tauxList.map(k=>'<b>TVA '+fmt(num(k))+'% sur '+fmt(bases[k])+' : '+fmt(Math.round(bases[k]*num(k))/100)+'</b>').join(' &nbsp; ');
+    }
+    $('docTotaux').innerHTML='<b>HT : '+fmt(ht)+'</b> &nbsp; '+tvaTxt+' &nbsp; <b>TTC : '+fmt(ttc)+'</b>'+
       (timbre?' &nbsp; <b>Timbre : '+fmt(timbre)+'</b> &nbsp; <b>À payer : '+fmt(ttc+timbre)+'</b>':'');
   }
   return {ht,tva,ttc,timbre,total:Math.round((ttc+timbre)*100)/100};
 }
-
 function lienPieceDoc(d){ return String((d && d.lien_piece_url) || '').trim(); }
 function driveFileId(url){
   const u=String(url || '');
@@ -2831,6 +2860,82 @@ async function modifierLienPieceDocument(id){
     msg('appMsg',/lien_piece_url|column|schema cache/i.test(m) ? 'Colonne lien_piece_url absente : exécutez d\'abord le SQL lien-drive-factures.sql dans Supabase Officiel, puis réessayez.' : m,'err');
   }
 }
+
+function setDocFilter(f){
+  DOC_FILTER=f;
+  updateDocumentsList();
+}
+function updateDocFormVisibility(){
+  const listBox=$('docListBox'), formBox=$('docFormBox');
+  if(listBox) listBox.classList.toggle('hidden', DOC_FORM_OPEN);
+  if(formBox) formBox.classList.toggle('hidden', !DOC_FORM_OPEN);
+}
+function openNouvelleFacture(){
+  DOCUMENT_EDIT_ID=null;
+  renderDocuments();
+  DOC_FORM_OPEN=true; DOC_FORM_DIRTY=false;
+  updateDocFormVisibility();
+  const t=$('docFormTitle'); if(t) t.scrollIntoView({behavior:'smooth',block:'start'});
+}
+function closeDocumentForm(){
+  if(DOC_FORM_DIRTY && !confirm('Fermer sans enregistrer ? Les changements de cette facture seront perdus.')) return;
+  DOCUMENT_EDIT_ID=null; DOC_FORM_OPEN=false; DOC_FORM_DIRTY=false;
+  renderDocuments();
+  showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
+}
+function toggleLigneDetails(btn){
+  const box=btn.closest('.ligneDoc');
+  const det=box ? box.querySelector('.ldDetails') : null;
+  if(!det) return;
+  det.classList.toggle('hidden');
+  btn.textContent=det.classList.contains('hidden') ? 'Détails' : 'Masquer détails';
+}
+function toggleTvaException(chk){
+  const box=chk.closest('.ligneDoc');
+  const wrap=box ? box.querySelector('.ldTvaWrap') : null;
+  if(wrap) wrap.classList.toggle('hidden', !chk.checked);
+  if(!chk.checked && $('dTvaPrincipal')) box.querySelector('.ldTva').value=$('dTvaPrincipal').value;
+  calcDocument();
+}
+function appliquerTvaPrincipale(){
+  const principal=$('dTvaPrincipal') ? $('dTvaPrincipal').value : 20;
+  document.querySelectorAll('.ligneDoc').forEach(el=>{
+    const ex=el.querySelector('.ldTvaException');
+    if(!ex || !ex.checked) el.querySelector('.ldTva').value=principal;
+  });
+  calcDocument();
+}
+function allouerTvaGroupee(items){
+  const groups={};
+  items.forEach((it,idx)=>{
+    const key=String(it.taux);
+    if(!groups[key]) groups[key]=[];
+    groups[key].push(idx);
+  });
+  const result=items.map(()=>0);
+  Object.keys(groups).forEach(key=>{
+    const idxs=groups[key];
+    const taux=num(key);
+    const base=idxs.reduce((sum,i)=>sum+items[i].mht,0);
+    const totalCents=Math.round(base*taux);
+    let allocated=0;
+    const parts=idxs.map(i=>{
+      const exact=items[i].mht*taux;
+      const floor=Math.floor(exact+1e-9);
+      allocated+=floor;
+      return {i:i,floor:floor,frac:exact-floor};
+    });
+    let reste=totalCents-allocated;
+    parts.sort((a,b)=>b.frac-a.frac);
+    parts.forEach(p=>{
+      let cents=p.floor;
+      if(reste>0){ cents+=1; reste-=1; }
+      result[p.i]=cents/100;
+    });
+  });
+  return result;
+}
+
 function renderDocuments(){
   DOCUMENT_EDIT_ID = null;
   const ex=rows('compta_exercices').slice().sort((a,b)=>num(b.annee)-num(a.annee));
@@ -2842,6 +2947,10 @@ function renderDocuments(){
   const nbDepots=rows('compta_depots').filter(d=>d.actif!==false).length;
   $('tab-documents').innerHTML=
     '<h2>Documents</h2><div id="docMsg"></div>' +
+    '<div id="docListBox"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:8px 0">Documents enregistrés</h3><button class="btnG" onclick="openNouvelleFacture()" style="padding:12px 16px">+ Nouvelle facture</button></div>' +
+    '<div id="docTabs" class="row noprint" style="margin:10px 0"></div>' +
+    '<div id="offlineQueueBox"></div><div id="documentsList"></div></div>' +
+    '<div id="docFormBox" class="hidden"><button class="btn2 noprint" onclick="closeDocumentForm()">← Retour à la liste</button>' +
     '<h3 id="docFormTitle">Nouvelle facture</h3>' +
     (tiers.length ? '' : '<div class="warn">Aucun tiers pour le moment. Créez d\'abord le client ou le fournisseur.<br><button class="btn" style="margin-top:8px" onclick="goNouveauTiers()">+ Créer un tiers</button></div>') +
     '<div class="grid2">' +
@@ -2850,6 +2959,7 @@ function renderDocuments(){
     '<div><label>Type</label><select id="dType" style="width:100%" onchange="changeTypeDocumentDoc()"><option value="facture_vente">Facture vente</option><option value="facture_achat">Facture achat</option></select></div>' +
     '<div><label>Date document</label><input id="dDate" type="date" value="'+esc(dateDef)+'" style="width:100%"></div>' +
     '<div><label>Date échéance</label><input id="dEcheance" type="date" style="width:100%"></div>' +
+    '<div><label>Taux TVA principal %</label><input id="dTvaPrincipal" type="number" step="0.01" min="0" inputmode="decimal" value="20" style="width:100%" oninput="appliquerTvaPrincipale()"><div class="small">Une seule TVA sur la facture. Exception cachée dans Détails de la ligne.</div></div>' +
     '<div class="full"><label id="dTiersLabel">Client *</label><select id="dTiers" style="width:100%"></select></div>' +
     '<div id="dNumeroWrap"><label>N° facture vente original</label><input id="dNumero" style="width:100%" placeholder="Facture vente 2026"></div>' +
 '<div><label id="dRefLabel">Référence externe / Sage</label><input id="dRef" style="width:100%" placeholder="Référence Sage si différente du N° original"></div>' +
@@ -2863,21 +2973,37 @@ function renderDocuments(){
     (!nbDepots ? '<div class="warn">Aucun dépôt actif dans compta_depots. Les lignes Produit sont bloquées en attendant.</div>' : '') +
     '<div id="lignesDoc"></div>' +
     '<button class="btn2" onclick="addLigneDoc()">+ Ajouter une ligne</button>' +
-    '<p id="docTotaux" style="margin:12px 0"></p>' +
-    '<div class="row noprint" style="align-items:stretch"><button class="btnG" id="btnSaveDoc" onclick="saveDocument()" style="flex:1;padding:13px">Enregistrer en brouillon</button>' +
-    '<button class="btn2 hidden" id="btnCancelDocEdit" onclick="annulerModificationDocument()" style="padding:13px">Annuler la modification</button></div>' +
-    '<div id="offlineQueueBox"></div>' +
-    '<h3 style="margin-top:26px">Documents enregistrés</h3><div id="documentsList"></div>';
+    '<div class="noprint" style="position:sticky;bottom:0;background:#fff;border-top:2px solid #dbeafe;padding:10px 0;z-index:5">' +
+    '<p id="docTotaux" style="margin:0 0 10px"></p>' +
+    '<div class="row" style="align-items:stretch"><button class="btnG" id="btnSaveDoc" onclick="saveDocument()" style="flex:1;padding:13px">Enregistrer en brouillon</button>' +
+    '<button class="btn2 hidden" id="btnCancelDocEdit" onclick="annulerModificationDocument()" style="padding:13px">Annuler la modification</button></div></div></div>';
   updateTiersDocumentOptions();
   updateNumeroDocumentFields();
   addLigneDoc();
   updateDocumentsList();
   updateOfflineUi();
+  updateDocFormVisibility();
+  const formBox=$('docFormBox');
+  if(formBox){
+    formBox.addEventListener('input',()=>{ DOC_FORM_DIRTY=true; });
+    formBox.addEventListener('change',()=>{ DOC_FORM_DIRTY=true; });
+  }
 }
 function updateDocumentsList(){
   if(!$('documentsList')) return;
-  const docs=filteredDocuments().slice()
+  const allDocs=filteredDocuments().slice()
     .sort((a,b)=>String(b.date_document).localeCompare(String(a.date_document)));
+  const nbNonValides=allDocs.filter(d=>documentEstBrouillon(d)).length;
+  const nbValides=allDocs.filter(d=>documentEstValide(d)).length;
+  if($('docTabs')){
+    const tabBtn=(key,label,nb)=>'<button class="'+(DOC_FILTER===key?'btn':'btn2')+'" onclick="setDocFilter(\''+key+'\')">'+label+' ('+nb+')</button>';
+    $('docTabs').innerHTML=tabBtn('non_valides','Non validés',nbNonValides)+tabBtn('valides','Validés',nbValides)+tabBtn('tous','Tous',allDocs.length);
+  }
+  const docs=allDocs.filter(d=>{
+    if(DOC_FILTER==='non_valides') return documentEstBrouillon(d);
+    if(DOC_FILTER==='valides') return documentEstValide(d);
+    return true;
+  });
   $('documentsList').innerHTML = docs.length ? docs.map(d=>{
     const lignes=documentLines(d.id).map(l=>
       '<tr><td style="white-space:normal"><b>'+esc(l.designation||'')+'</b>'+
@@ -2909,7 +3035,9 @@ function updateDocumentsList(){
       '<button class="btnR" onclick="deleteDocument(\''+esc(d.id)+'\')">Supprimer</button></div>':'')+
       ((valide && (reste>0.005 || (anOuverture && paye<=0.005)))?'<div class="row noprint">'+(reste>0.005?'<button class="btnG" onclick="goPaiementDocument(\''+esc(d.id)+'\')">'+(docSens(d)==='encaissement'?'💰 Encaisser':'💸 Payer')+' '+fmt(reste)+'</button>':'')+(anOuverture && paye<=0.005?'<button class="btn2" onclick="desactiverDocumentAN(\''+esc(d.id)+'\',this)">Repasser en brouillon</button>':'')+'</div>':'')+
       '</div>';
-  }).join('') : '<p class="muted">Aucun document</p>';
+  }).join('') : (DOC_FILTER==='non_valides'
+    ? '<div class="ok">Aucun document non validé. Tout est validé dans la période choisie.<br><button class="btn2" style="margin-top:8px" onclick="setDocFilter(\'valides\')">Voir les validés</button></div>'
+    : '<p class="muted">Aucun document dans cet onglet</p>');
 }
 
 function documentEstBrouillon(d){
@@ -2930,7 +3058,7 @@ function ensureSelectOption(sel,value,label){
 function annulerModificationDocument(){
   if(!DOCUMENT_EDIT_ID) return;
   if(!confirm('Annuler la modification en cours ? Les changements non enregistrés seront perdus.')) return;
-  DOCUMENT_EDIT_ID=null;
+  DOCUMENT_EDIT_ID=null; DOC_FORM_OPEN=false; DOC_FORM_DIRTY=false;
   renderDocuments();
   showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
   msg('appMsg','Modification annulée. Le brouillon enregistré n\'a pas été changé.','ok');
@@ -2948,6 +3076,7 @@ function modifierDocument(id){
     return;
   }
   if(DOCUMENT_EDIT_ID && String(DOCUMENT_EDIT_ID)===String(id)){
+    DOC_FORM_OPEN=true; updateDocFormVisibility();
     $('docFormTitle').scrollIntoView({behavior:'smooth',block:'start'});
     return;
   }
@@ -2974,6 +3103,12 @@ function modifierDocument(id){
 
   $('lignesDoc').innerHTML='';
   const lignes=documentLines(doc.id);
+  if($('dTvaPrincipal')){
+    const basesTva={};
+    lignes.forEach(l=>{ const k=String(num(l.taux_tva ?? 20)); basesTva[k]=(basesTva[k] || 0)+Math.abs(num(l.montant_ht)); });
+    const principal=Object.keys(basesTva).sort((a,b)=>basesTva[b]-basesTva[a])[0];
+    $('dTvaPrincipal').value=principal===undefined ? 20 : principal;
+  }
   (lignes.length ? lignes : [null]).forEach(l=>{
     addLigneDoc();
     if(!l) return;
@@ -2996,12 +3131,19 @@ function modifierDocument(id){
     box.querySelector('.ldQte').value=(l.quantite ?? 1);
     box.querySelector('.ldPrix').value=(l.prix_unitaire_ht ?? '');
     box.querySelector('.ldTva').value=(l.taux_tva ?? 20);
+    const principalMod=$('dTvaPrincipal') ? num($('dTvaPrincipal').value) : 20;
+    const isExceptionMod=num(l.taux_tva ?? 20)!==principalMod;
+    const chkMod=box.querySelector('.ldTvaException');
+    if(chkMod) chkMod.checked=isExceptionMod;
+    const wrapMod=box.querySelector('.ldTvaWrap');
+    if(wrapMod) wrapMod.classList.toggle('hidden', !isExceptionMod);
   });
   calcDocument();
   $('docFormTitle').textContent='Modifier la facture brouillon';
   $('btnSaveDoc').textContent='Enregistrer les modifications';
   $('btnCancelDocEdit').classList.remove('hidden');
   msg('docMsg','Modification du brouillon : '+(doc.tiers_nom_snapshot || tiersLabel(doc.tiers_id) || '')+' • TTC '+fmt(doc.total_ttc)+'. Enregistrez les modifications avant de valider.','warn');
+  DOC_FORM_OPEN=true; DOC_FORM_DIRTY=false; updateDocFormVisibility();
   $('docFormTitle').scrollIntoView({behavior:'smooth',block:'start'});
 }
 async function saveDocument(){
@@ -3033,6 +3175,8 @@ async function saveDocument(){
       montant_ttc:Math.round((mht+mtva)*100)/100
     });
   });
+  const mtvasSave=allouerTvaGroupee(lignes.map(l=>({mht:l.montant_ht,taux:l.taux_tva})));
+  lignes.forEach((l,i)=>{ l.montant_tva=mtvasSave[i]; l.montant_ttc=Math.round((l.montant_ht+l.montant_tva)*100)/100; });
   const tot=calcDocument();
   const tiers=byId('compta_tiers',$('dTiers').value);
 const typeDoc=$('dType').value;
@@ -3098,7 +3242,7 @@ lignes.some(l=>!l.compte_id) ? 'Chaque ligne doit avoir un compte choisi dans la
     payloadOffline=payload;
     if(!editId && (OFFLINE_MODE || !navigator.onLine)){
       queueOfflineDocument(payload,lignes,tiers);
-      DOCUMENT_EDIT_ID=null;
+      DOCUMENT_EDIT_ID=null; DOC_FORM_OPEN=false; DOC_FORM_DIRTY=false; DOC_FILTER='non_valides';
       renderDocuments();
       showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
       msg('appMsg','Facture enregistrée OFFLINE en attente de synchronisation : '+(tiers ? tiers.nom : '')+' • TTC '+fmt(tot.ttc)+'. Ne la ressaisissez pas.','warn');
@@ -3138,14 +3282,14 @@ lignes.some(l=>!l.compte_id) ? 'Chaque ligne doit avoir un compte choisi dans la
       await apiWrite('POST','compta_document_lignes',
         lignes.map(l=>Object.assign({document_id:created.id},l)));
     }
-    DOCUMENT_EDIT_ID=null;
+    DOCUMENT_EDIT_ID=null; DOC_FORM_OPEN=false; DOC_FORM_DIRTY=false; DOC_FILTER='non_valides';
     await loadAll();
     showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
     msg('appMsg',(editId?'Brouillon modifié : TTC ':'Document enregistré en brouillon : TTC ')+fmt(tot.ttc),'ok');
   }catch(e){
     if(!editId && !created && payloadOffline && isNetworkError(e)){
       queueOfflineDocument(payloadOffline,lignes,tiers);
-      DOCUMENT_EDIT_ID=null;
+      DOCUMENT_EDIT_ID=null; DOC_FORM_OPEN=false; DOC_FORM_DIRTY=false; DOC_FILTER='non_valides';
       renderDocuments();
       showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
       msg('appMsg','Connexion perdue : facture gardée OFFLINE en attente de synchronisation : '+(tiers ? tiers.nom : '')+' • TTC '+fmt(tot.ttc)+'. Ne la ressaisissez pas.','warn');
@@ -3242,11 +3386,12 @@ async function validateDocument(id, btn){
       p_document_id:id,
       p_utilisateur:(SESSION && SESSION.email) || 'Admin'
     });
+    DOC_FORM_OPEN=false; DOC_FORM_DIRTY=false;
     await loadAll();
     const doc=byId('compta_documents',id);
     showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
     const numOriginalValide=numeroOriginalDepuisNotes(doc && doc.notes);
-    msg('appMsg','Document validé'+(numOriginalValide ? ' : N° original '+numOriginalValide : (doc && doc.numero ? ' : '+doc.numero : ''))+'. Vérifiez le Journal.','ok');
+    msg('appMsg','Document validé'+(numOriginalValide ? ' : N° original '+numOriginalValide : (doc && doc.numero ? ' : '+doc.numero : ''))+'. '+(DOC_FILTER==='non_valides' ? 'Il est passé dans Validés, vous restez dans Non validés pour continuer.' : 'Vérifiez le Journal.'),'ok');
   }catch(e){
     msg('appMsg',e.message,'err');
     if(btn){ btn.disabled=false; btn.textContent='Valider'; }
