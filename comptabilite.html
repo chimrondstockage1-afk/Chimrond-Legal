@@ -90,8 +90,6 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:700;color:#0f3b5e;fon
 .declTable{min-width:1480px}
 .declTable th{position:sticky;top:0;z-index:1}
 tr.declAlerte td{background:#fef2f2}
-.docPieceThumb{width:76px;height:76px;object-fit:cover;border:1px solid #cbd5e1;border-radius:8px;background:#fff;display:block}
-.docPieceBox{width:76px;height:76px;border:1px dashed #94a3b8;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:26px;background:#fff;text-decoration:none}
 @media print{.declTable{min-width:0;font-size:9px}.declTable td{padding:4px 5px}}
 </style>
 </head>
@@ -99,19 +97,15 @@ tr.declAlerte td{background:#fef2f2}
 <header>
   <div>
     <h1>CHIMROND SARL — Comptabilité</h1>
-    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-27 • Produits unifiés v17 • Offline brouillons • Régime encaissement</span></p>
+    <p>Officiel • Journal • Grand Livre • Balance • Déclarations</p>
   </div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-    <a class="btn2 noprint" href="https://chimrond.vercel.app/index.html" style="text-decoration:none;color:#111;padding:9px 14px;border-radius:8px;font-weight:700;display:inline-block">🏠 Retour à l’accueil</a>
-    <button class="btn2 noprint" id="btnLogout" onclick="logout()" style="display:none">Déconnexion</button>
-  </div>
+  <button class="btn2 noprint" id="btnLogout" onclick="logout()" style="display:none">Déconnexion</button>
 </header>
 
 <div id="syncBar">
   <span id="syncText">Non connecté</span>
   <span>
     <button class="btn2" onclick="toggleConfig()">⚙ Connexion</button>
-    <button class="btn" id="btnOfflineSync" onclick="syncOfflineQueue()" style="display:none;background:#b45309">⇪ Synchroniser offline</button>
     <button class="btn" id="btnReload" onclick="loadAll()" style="display:none">↻ Actualiser</button>
   </span>
 </div>
@@ -192,9 +186,8 @@ const TABLES = [
 ];
 let DATA = {}, ERRORS = {}, SESSION = null, SYNC_GESTION = null;
 let FOURNISSEUR_FICHE_ID = undefined; let PRODUIT_EDIT_ID = null, DEPOT_EDIT_ID = null;
-let DOCUMENT_EDIT_ID = null;
 let PRODUITS_GESTION = null, PRODUITS_UNIFIES_Q = ''; // undefined = fiche fermee, null = nouveau, id = modification
-let RPC_PARAMS_CACHE = {}; let SESSION_REFRESH_PROMISE = null;
+let RPC_PARAMS_CACHE = {};
 
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -224,159 +217,6 @@ function saveConfig(){
 function toggleConfig(){ $('loginCard').classList.toggle('hidden'); }
 function setSync(txt){ $('syncText').textContent = txt; }
 function msg(el, txt, cls){ $(el).innerHTML = txt ? '<div class="'+cls+'">'+esc(txt)+'</div>' : ''; }
-const OFFLINE_DATA_KEY='compta_officiel_data_cache_v1';
-const OFFLINE_QUEUE_KEY='compta_officiel_offline_documents_v1';
-let OFFLINE_MODE=false, OFFLINE_CACHE_AT='', OFFLINE_SYNCING=false;
-function isNetworkError(e){
-  return !navigator.onLine || /failed to fetch|networkerror|load failed|network request failed/i.test(String((e && e.message) || e || ''));
-}
-function offlineQueue(){
-  try{ const q=JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]'); return Array.isArray(q) ? q : []; }
-  catch(e){ return []; }
-}
-function setOfflineQueue(q){
-  localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(q));
-  updateOfflineUi();
-}
-function offlineQueueHtml(){
-  const q=offlineQueue();
-  if(!q.length) return '';
-  return '<div class="warn" style="margin:14px 0"><b>Factures offline en attente de synchronisation : '+q.length+'</b>'+
-    '<div class="small">Elles sont seulement dans cet appareil. Ne les ressaisissez pas. Synchronisez dès le retour d’internet, puis validez en ligne.</div>'+
-    q.map(item=>{
-      const p=item.payload || {};
-      return '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px solid #f59e0b">'+
-        '<span><b>'+esc(item.tiers_nom || p.tiers_nom_snapshot || '')+'</b> • '+esc(docTypeLabel(p.type_document))+' • '+dfr(p.date_document)+
-        (p.reference_externe?' • Réf. '+esc(p.reference_externe):'')+' • TTC <b>'+fmt(p.total_ttc)+'</b>'+
-        (item.erreur?'<br><span style="color:#b91c1c">'+esc(item.erreur)+'</span>':'')+'</span>'+
-        '<button class="btnR" onclick="deleteOfflineItem(\''+esc(item.local_id)+'\')">Supprimer</button></div>';
-    }).join('')+
-    '<button class="btnG" style="margin-top:10px" onclick="syncOfflineQueue()">Synchroniser maintenant</button></div>';
-}
-function updateOfflineUi(){
-  const n=offlineQueue().length;
-  const b=$('btnOfflineSync');
-  if(b){ b.style.display=n ? '' : 'none'; b.disabled=OFFLINE_SYNCING; b.textContent=OFFLINE_SYNCING ? 'Synchronisation...' : '⇪ Synchroniser offline ('+n+')'; }
-  const box=$('offlineQueueBox');
-  if(box) box.innerHTML=offlineQueueHtml();
-}
-function deleteOfflineItem(id){
-  if(!confirm('Supprimer cette facture offline non synchronisée ? Elle sera perdue.')) return;
-  setOfflineQueue(offlineQueue().filter(x=>String(x.local_id)!==String(id)));
-  msg('appMsg','Facture offline supprimée de la file locale.','warn');
-}
-function saveDataCache(){
-  try{
-    const savedAt=new Date().toISOString();
-    localStorage.setItem(OFFLINE_DATA_KEY, JSON.stringify({saved_at:savedAt,data:DATA}));
-    OFFLINE_CACHE_AT=savedAt;
-  }catch(e){
-    try{
-      const subset={};
-      ['compta_entreprise','compta_exercices','compta_journaux','compta_comptes','compta_tiers','compta_produits','compta_depots','compta_comptes_financiers','compta_documents','compta_document_lignes','compta_paiements','compta_paiement_allocations'].forEach(t=>{ subset[t]=DATA[t] || []; });
-      const savedAt=new Date().toISOString();
-      localStorage.setItem(OFFLINE_DATA_KEY, JSON.stringify({saved_at:savedAt,data:subset}));
-      OFFLINE_CACHE_AT=savedAt;
-    }catch(_){ }
-  }
-}
-function loadDataCache(){
-  try{
-    const cache=JSON.parse(localStorage.getItem(OFFLINE_DATA_KEY) || 'null');
-    if(!cache || !cache.data) return false;
-    DATA={}; ERRORS={};
-    TABLES.forEach(([t])=>{ DATA[t]=Array.isArray(cache.data[t]) ? cache.data[t] : []; });
-    OFFLINE_CACHE_AT=cache.saved_at || '';
-    return rows('compta_exercices').length>0 || rows('compta_tiers').length>0;
-  }catch(e){ return false; }
-}
-function renderLoadedData(){
-  fillExercices();
-  renderAll();
-  renderSaisie();
-  renderDocuments();
-  renderProduits();
-  renderPaiements();
-  renderSync();
-  updateOfflineUi();
-}
-function enterOfflineMode(){
-  if(!loadDataCache()) return false;
-  OFFLINE_MODE=true;
-  renderLoadedData();
-  setSync('Hors ligne • données du '+(OFFLINE_CACHE_AT ? new Date(OFFLINE_CACHE_AT).toLocaleString('fr-FR') : 'cache local')+' • '+offlineQueue().length+' facture(s) en attente');
-  msg('appMsg','Mode hors ligne : saisie de nouvelles factures en brouillon uniquement. Validation, paiements et modifications restent en ligne.','warn');
-  return true;
-}
-function requireOnline(action){
-  if(!OFFLINE_MODE && navigator.onLine) return true;
-  msg('appMsg',(action || 'Cette action')+' nécessite internet. Offline : nouvelles factures brouillon uniquement.','warn');
-  return false;
-}
-function queueOfflineDocument(payload,lignes,tiers){
-  const q=offlineQueue();
-  const item={
-    local_id:'off-'+Date.now()+'-'+Math.random().toString(36).slice(2,8),
-    created_at:new Date().toISOString(),
-    payload:payload,
-    lignes:lignes,
-    tiers_nom:tiers ? tiers.nom : (payload.tiers_nom_snapshot || ''),
-    erreur:null
-  };
-  q.push(item);
-  setOfflineQueue(q);
-  return item;
-}
-async function syncOfflineQueue(){
-  if(OFFLINE_SYNCING) return;
-  const initial=offlineQueue();
-  if(!initial.length){ msg('appMsg','Aucune facture offline en attente.','ok'); return; }
-  if(!navigator.onLine){ msg('appMsg','Toujours hors ligne : synchronisation impossible pour le moment.','warn'); return; }
-  if(!SESSION){ msg('appMsg','Reconnectez-vous avant de synchroniser les factures offline.','warn'); return; }
-  OFFLINE_SYNCING=true; updateOfflineUi();
-  let ok=0;
-  const echecs=[];
-  try{
-    await loadAll();
-    if(OFFLINE_MODE) throw new Error('Connexion Supabase impossible : les factures restent en attente.');
-    for(const item of initial){
-      let created=null;
-      try{
-        const p=item.payload || {};
-        if(p.type_document==='facture_achat' && p.reference_externe && rows('compta_documents').some(d=>d.type_document==='facture_achat' && String(d.tiers_id)===String(p.tiers_id) && String(d.reference_externe || '').trim().toLowerCase()===String(p.reference_externe).trim().toLowerCase())){
-          throw new Error('Doublon possible : facture fournisseur déjà enregistrée pour ce fournisseur : '+p.reference_externe);
-        }
-        const numOrig=numeroOriginalDepuisNotes(p.notes || '');
-        if(p.type_document==='facture_vente' && numOrig && rows('compta_documents').some(d=>d.type_document==='facture_vente' && docNumero(d).trim().toLowerCase()===numOrig.toLowerCase())){
-          throw new Error('Doublon possible : N° facture vente déjà enregistré : '+numOrig);
-        }
-        const res=await apiWrite('POST','compta_documents',p);
-        created=Array.isArray(res) ? res[0] : res;
-        if(!created || !created.id) throw new Error('Document créé sans id retourné.');
-        await apiWrite('POST','compta_document_lignes',(item.lignes || []).map(l=>Object.assign({document_id:created.id},l)));
-        setOfflineQueue(offlineQueue().filter(x=>String(x.local_id)!==String(item.local_id)));
-        ok++;
-        DATA['compta_documents'].push(created);
-      }catch(e){
-        if(created && created.id){
-          try{ await apiWrite('DELETE','compta_documents',null,'id=eq.'+encodeURIComponent(created.id)); }catch(_){ }
-        }
-        echecs.push((item.tiers_nom || 'Facture')+' : '+e.message);
-        const q=offlineQueue().map(x=>String(x.local_id)===String(item.local_id) ? Object.assign({},x,{erreur:e.message}) : x);
-        setOfflineQueue(q);
-        if(isNetworkError(e)) break;
-      }
-    }
-    await loadAll();
-    msg('appMsg','Synchronisation offline terminée : '+ok+' facture(s) envoyée(s) en brouillon'+(echecs.length ? ' • '+echecs.length+' en attente : '+echecs.join(' | ') : '. Vérifiez puis validez en ligne.'), echecs.length ? 'warn' : 'ok');
-  }catch(e){
-    msg('appMsg',e.message,'err');
-  }finally{
-    OFFLINE_SYNCING=false;
-    updateOfflineUi();
-  }
-}
-
 
 async function authRequest(path, body){
   const c = saveConfig();
@@ -395,7 +235,7 @@ function saveSession(j){
     access_token: j.access_token,
     refresh_token: j.refresh_token,
     expires_at: Date.now() + ((j.expires_in || 3600) * 1000),
-    email: (j.user && j.user.email) || (SESSION && SESSION.email) || $('email').value.trim(),
+    email: (j.user && j.user.email) || $('email').value.trim(),
     user_id: j.user && j.user.id
   };
   localStorage.setItem('compta_officiel_session', JSON.stringify(SESSION));
@@ -410,7 +250,7 @@ async function login(){
     saveSession(j);
     $('password').value = '';
     await enterApp();
-  }catch(e){ if(isNetworkError(e) && SESSION && SESSION.access_token){ await enterApp(); } else { msg('loginMsg', e.message, 'err'); } }
+  }catch(e){ msg('loginMsg', e.message, 'err'); }
   btn.disabled = false; btn.textContent = 'Se connecter';
 }
 async function refreshSession(){
@@ -420,40 +260,12 @@ async function refreshSession(){
     saveSession(j); return true;
   }catch(e){ return false; }
 }
-
-async function ensureSessionFresh(force){
-  if(!SESSION || !SESSION.access_token) return false;
-  if(!force && Date.now() <= (SESSION.expires_at || 0) - 60000) return true;
-  if(SESSION_REFRESH_PROMISE) return SESSION_REFRESH_PROMISE;
-  SESSION_REFRESH_PROMISE = refreshSession().finally(()=>{ SESSION_REFRESH_PROMISE = null; });
-  return SESSION_REFRESH_PROMISE;
-}
-async function authFetchJson(url, options){
-  options = options || {};
-  const doFetch = async ()=>{
-    await ensureSessionFresh(false);
-    const headers = Object.assign({}, options.headers || {}, {'Authorization':'Bearer ' + (SESSION ? SESSION.access_token : '')});
-    const r = await fetch(url, Object.assign({}, options, {headers:headers}));
-    const j = await r.json().catch(()=>null);
-    return {r:r, j:j};
-  };
-  let out = await doFetch();
-  const errTxt = out.j ? String(out.j.message || out.j.hint || out.j.details || out.j.msg || '') : '';
-  if(!out.r.ok && /jwt expired|invalid jwt|token.*expired/i.test(errTxt)){
-    const ok = await ensureSessionFresh(true);
-    if(ok) out = await doFetch();
-  }
-  return out;
-}
 function logout(){
-  const nbOffline=offlineQueue().length;
-  if(nbOffline && !confirm(nbOffline+' facture(s) offline sont encore en attente dans cet appareil. Déconnexion quand même ? Vous devrez vous reconnecter sur ce même appareil pour les synchroniser.')) return;
-  localStorage.removeItem(OFFLINE_DATA_KEY);
   SESSION = null; DATA = {}; ERRORS = {}; SYNC_GESTION = null; PRODUITS_GESTION = null; PRODUITS_UNIFIES_Q = '';
-  FOURNISSEUR_FICHE_ID = undefined; DOCUMENT_EDIT_ID = null; RPC_PARAMS_CACHE = {};
+  FOURNISSEUR_FICHE_ID = undefined; RPC_PARAMS_CACHE = {};
   localStorage.removeItem('compta_officiel_session');
   $('app').classList.add('hidden'); $('loginCard').classList.remove('hidden');
-  $('btnLogout').style.display = 'none'; $('btnReload').style.display = 'none'; updateOfflineUi();
+  $('btnLogout').style.display = 'none'; $('btnReload').style.display = 'none';
   setSync('Non connecté');
 }
 async function enterApp(){
@@ -465,25 +277,16 @@ async function enterApp(){
 async function apiGet(table, order){
   const c = config();
   const url = c.url + '/rest/v1/' + table + '?select=*&order=' + encodeURIComponent(order) + '.asc&limit=10000';
-  const out = await authFetchJson(url, {headers:{'apikey':c.key}});
-  const r = out.r, j = out.j;
+  const r = await fetch(url, {headers:{'apikey':c.key,'Authorization':'Bearer ' + SESSION.access_token}});
+  const j = await r.json().catch(()=>[]);
   if(!r.ok) throw new Error((j && (j.message || j.hint || j.details)) || ('Erreur ' + r.status));
   return Array.isArray(j) ? j : [];
 }
 async function loadAll(){
   if(!SESSION) return;
-  if(!navigator.onLine){
-    if(enterOfflineMode()) return;
-    setSync('Hors ligne • aucun cache local');
-    msg('appMsg','Hors ligne et aucun cache local. Connectez-vous une première fois en ligne sur cet appareil pour préparer le mode offline.','err');
-    return;
-  }
   if(Date.now() > (SESSION.expires_at || 0) - 60000){
-    const ok = await ensureSessionFresh(true);
-    if(!ok){
-      if(enterOfflineMode()) return;
-      logout(); msg('loginMsg','Session expirée, reconnectez-vous.','warn'); return;
-    }
+    const ok = await refreshSession();
+    if(!ok){ logout(); msg('loginMsg','Session expirée, reconnectez-vous.','warn'); return; }
   }
   setSync('Chargement...');
   const results = await Promise.allSettled(TABLES.map(([t,o]) => apiGet(t,o)));
@@ -493,16 +296,16 @@ async function loadAll(){
     if(r.status === 'fulfilled') DATA[t] = r.value;
     else { DATA[t] = []; ERRORS[t] = r.reason.message; }
   });
+  fillExercices();
+  renderAll();
+  renderSaisie();
+  renderDocuments();
+  renderProduits();
+  renderPaiements();
+  renderSync();
   const nbErr = Object.keys(ERRORS).length;
-  if(nbErr===TABLES.length && enterOfflineMode()) return;
-  OFFLINE_MODE=false;
-  renderLoadedData();
-  if(nbErr===0) saveDataCache();
-  const nbOffline=offlineQueue().length;
   setSync((nbErr ? 'Connecté avec ' + nbErr + ' table(s) en erreur • ' : 'En ligne • ') +
-    new Date().toLocaleString('fr-FR') + ' • ' + (SESSION.email || '') +
-    (nbOffline ? ' • '+nbOffline+' facture(s) offline en attente' : ''));
-  updateOfflineUi();
+    new Date().toLocaleString('fr-FR') + ' • ' + (SESSION.email || ''));
 }
 function fillExercices(){
   const sel = $('fExercice'), old = sel.value;
@@ -2333,10 +2136,9 @@ async function rpcParamNames(fn){
   let names=null;
   try{
     const c=config();
-    const out=await authFetchJson(c.url+'/rest/v1/',{headers:{'apikey':c.key}});
-    const r=out.r;
+    const r=await fetch(c.url+'/rest/v1/',{headers:{'apikey':c.key,'Authorization':'Bearer '+SESSION.access_token}});
     if(r.ok){
-      const spec=out.j;
+      const spec=await r.json();
       const def=spec && spec.definitions && spec.definitions[fn];
       if(def && def.properties) names=Object.keys(def.properties);
       if(!names && spec && spec.paths && spec.paths['/rpc/'+fn]){
@@ -2376,17 +2178,16 @@ async function apiRpcFournisseur(fn,valeurs,codeCompte){
     body[codeParam]=null;
   }
   const c=config();
-  const out=await authFetchJson(c.url+'/rest/v1/rpc/'+fn,{
+  const r=await fetch(c.url+'/rest/v1/rpc/'+fn,{
     method:'POST',
-    headers:{'apikey':c.key,'Content-Type':'application/json'},
+    headers:{'apikey':c.key,'Authorization':'Bearer '+SESSION.access_token,'Content-Type':'application/json'},
     body:JSON.stringify(body)
   });
-  const r=out.r, j=out.j;
+  const j=await r.json().catch(()=>null);
   if(!r.ok) throw new Error((j && (j.message || j.hint || j.details)) || ('Erreur '+r.status));
   return Array.isArray(j) ? j[0] : j;
 }
 async function saveFicheFournisseur(){
-  if(!requireOnline('La fiche fournisseur')) return;
   const id=FOURNISSEUR_FICHE_ID;
   if(id===undefined) return;
   const val=field=>{ const el=$(field); return el ? el.value.trim() : ''; };
@@ -2592,16 +2393,7 @@ function updateTiersDocumentOptions(){
     }).join('');
   if(current && tiers.some(t=>String(t.id)===String(current))) sel.value=current;
 }
-function updateNumeroDocumentFields(){
-  if(!$('dType')) return;
-  const achat=$('dType').value==='facture_achat';
-  if($('dNumeroWrap')) $('dNumeroWrap').style.display=achat?'none':'';
-  if($('dNumero')) $('dNumero').disabled=achat;
-  if($('dRefLabel')) $('dRefLabel').textContent=achat?'N° facture fournisseur *':'Référence externe / Sage';
-  if($('dRef')) $('dRef').placeholder=achat?'Ex. 0144/25':'Référence Sage si différente du N° original';
-}
 function changeTypeDocumentDoc(){
-  updateNumeroDocumentFields();
   updateTiersDocumentOptions();
   document.querySelectorAll('.ligneDoc').forEach(el=>{
     const p=byId('compta_produits',resolveProduitDoc(el));
@@ -2646,7 +2438,7 @@ function ligneDocHtml(){
     '<div class="full ldDepotWrap'+(typeDef==='produit'?'':' hidden')+'"><label>Dépôt *</label><select class="ldDepot" style="width:100%">'+depotOptions+'</select></div>' +
     '<div class="full"><label>Compte *</label><input class="ldCompteText" style="width:100%" placeholder="Tapez 7111, 612, Ventes, Achats..." autocomplete="off" oninput="searchCompteDoc(this)"><input type="hidden" class="ldCompte"><div class="compteResults"></div></div>' +
     '<div><label>Quantité</label><input class="ldQte" type="number" step="0.001" min="0" inputmode="decimal" value="1" style="width:100%" oninput="calcDocument()"></div>' +
-    '<div><label>Prix unitaire HT</label><input class="ldPrix" type="number" step="0.0001" min="0" inputmode="decimal" style="width:100%" oninput="calcDocument()"></div>' +
+    '<div><label>Prix unitaire HT</label><input class="ldPrix" type="number" step="0.01" min="0" inputmode="decimal" style="width:100%" oninput="calcDocument()"></div>' +
     '<div><label>Taux TVA %</label><input class="ldTva" type="number" step="0.01" min="0" inputmode="decimal" value="20" style="width:100%" oninput="calcDocument()"></div>' +
     '<div><label>Montant HT / TVA / TTC</label><div class="ldMontants" style="padding:9px 0;font-weight:700">0,00 / 0,00 / 0,00</div></div>' +
     '</div><button class="btn2 noprint" style="margin-top:8px" onclick="this.closest(\'.ligneDoc\').remove();calcDocument()">Retirer la ligne</button></div>';
@@ -2676,54 +2468,7 @@ function calcDocument(){
   }
   return {ht,tva,ttc,timbre,total:Math.round((ttc+timbre)*100)/100};
 }
-
-function lienPieceDoc(d){ return String((d && d.lien_piece_url) || '').trim(); }
-function driveFileId(url){
-  const u=String(url || '');
-  let m=u.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
-  if(m) return m[1];
-  m=u.match(/[?&]id=([a-zA-Z0-9_-]+)/);
-  return m ? m[1] : '';
-}
-function driveThumbUrl(url){
-  const id=driveFileId(url);
-  return id ? ('https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w300') : '';
-}
-function pieceDocThumbHtml(d){
-  const lien=lienPieceDoc(d);
-  if(!lien) return '';
-  const thumb=driveThumbUrl(lien);
-  if(thumb) return '<a href="'+esc(lien)+'" target="_blank" rel="noopener" title="Ouvrir l\'image de la facture"><img class="docPieceThumb" src="'+esc(thumb)+'" alt="Image facture" loading="lazy" onerror="this.outerHTML=\'<span class=&quot;docPieceBox&quot;>📎</span>\'"></a>';
-  return '<a class="docPieceBox" href="'+esc(lien)+'" target="_blank" rel="noopener" title="Ouvrir la pièce">📎</a>';
-}
-function pieceDocButtonsHtml(d){
-  const lien=lienPieceDoc(d);
-  if(lien) return '<div class="row noprint" style="margin-top:6px"><a class="btn2" href="'+esc(lien)+'" target="_blank" rel="noopener" style="text-decoration:none;color:#111;padding:8px 12px;border-radius:8px;font-weight:700;display:inline-block">📎 Voir l\'image</a><button class="btn2" onclick="modifierLienPieceDocument(\''+esc(d.id)+'\')">Changer le lien Drive</button></div>';
-  return '<div class="row noprint" style="margin-top:6px"><button class="btn2" onclick="modifierLienPieceDocument(\''+esc(d.id)+'\')">📎 Ajouter l\'image Drive</button></div>';
-}
-async function modifierLienPieceDocument(id){
-  const doc=byId('compta_documents',id);
-  if(!doc){ msg('appMsg','Document introuvable, actualisez la page.','err'); return; }
-  const actuel=lienPieceDoc(doc);
-  const saisie=prompt('Collez le lien Google Drive de l\'image / PDF de cette facture.\nPartage Drive : « Tous les utilisateurs disposant du lien » en lecture.\nLaissez vide pour retirer le lien.',actuel);
-  if(saisie===null) return;
-  const lien=saisie.trim();
-  if(lien && !/^https?:\/\//i.test(lien)){ msg('appMsg','Lien invalide : il doit commencer par https://','err'); return; }
-  if(!lien && actuel && !confirm('Retirer le lien Drive de cette facture ?')) return;
-  try{
-    const res=await apiWrite('PATCH','compta_documents',{lien_piece_url:lien || null},'id=eq.'+encodeURIComponent(id));
-    const patched=Array.isArray(res)?res[0]:res;
-    if(!patched || !patched.id) throw new Error('Modification du lien refusée pour ce document.');
-    await loadAll();
-    showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
-    msg('appMsg',lien ? 'Lien Drive enregistré pour cette facture.' : 'Lien Drive retiré de cette facture.','ok');
-  }catch(e){
-    const m=String(e.message || e);
-    msg('appMsg',/lien_piece_url|column|schema cache/i.test(m) ? 'Colonne lien_piece_url absente : exécutez d\'abord le SQL lien-drive-factures.sql dans Supabase Officiel, puis réessayez.' : m,'err');
-  }
-}
 function renderDocuments(){
-  DOCUMENT_EDIT_ID = null;
   const ex=rows('compta_exercices').slice().sort((a,b)=>num(b.annee)-num(a.annee));
   const exSel=$('fExercice').value;
   const exObj=ex.find(e=>String(e.id)===exSel) || ex[0];
@@ -2733,7 +2478,7 @@ function renderDocuments(){
   const nbDepots=rows('compta_depots').filter(d=>d.actif!==false).length;
   $('tab-documents').innerHTML=
     '<h2>Documents</h2><div id="docMsg"></div>' +
-    '<h3 id="docFormTitle">Nouvelle facture</h3>' +
+    '<h3>Nouvelle facture</h3>' +
     (tiers.length ? '' : '<div class="warn">Aucun tiers pour le moment. Créez d\'abord le client ou le fournisseur.<br><button class="btn" style="margin-top:8px" onclick="goNouveauTiers()">+ Créer un tiers</button></div>') +
     '<div class="grid2">' +
     '<div><label>Exercice</label><select id="dExercice" style="width:100%">'+
@@ -2742,12 +2487,9 @@ function renderDocuments(){
     '<div><label>Date document</label><input id="dDate" type="date" value="'+esc(dateDef)+'" style="width:100%"></div>' +
     '<div><label>Date échéance</label><input id="dEcheance" type="date" style="width:100%"></div>' +
     '<div class="full"><label id="dTiersLabel">Client *</label><select id="dTiers" style="width:100%"></select></div>' +
-    '<div id="dNumeroWrap"><label>N° facture vente original</label><input id="dNumero" style="width:100%" placeholder="Facture vente 2026"></div>' +
-'<div><label id="dRefLabel">Référence externe / Sage</label><input id="dRef" style="width:100%" placeholder="Référence Sage si différente du N° original"></div>' +
+    '<div><label>Référence externe</label><input id="dRef" style="width:100%" placeholder="N° facture fournisseur / Sage"></div>' +
     '<div><label>Notes</label><input id="dNotes" style="width:100%"></div>' +
-    '<div class="full"><label>Lien image facture (Google Drive)</label><input id="dLienPiece" style="width:100%" placeholder="https://drive.google.com/file/d/.../view"><div class="small">Image/PDF stocké dans Drive, seul le lien est gardé dans Supabase. Partage Drive : « Tous les utilisateurs disposant du lien » en lecture.</div></div>' +
     '<div class="full"><label><input type="checkbox" id="dTimbre" style="min-width:0;width:auto" onchange="calcDocument()"> Droit de timbre 0,25% (paiement espèces)</label></div>' +
-    '<div class="full"><label><input type="checkbox" id="dAnOuverture" style="min-width:0;width:auto"> Facture déjà dans AN / ouverture (paiement + TVA uniquement, sans écriture d\'achat/vente ni stock)</label></div>' +
     '</div>' +
     '<h3>Lignes</h3>' +
     (!nbProduits ? '<div class="warn">Aucun produit actif dans compta_produits. Les lignes Produit sont bloquées en attendant, utilisez Service, Charge, Immobilisation ou Autre.</div>' : '') +
@@ -2755,15 +2497,11 @@ function renderDocuments(){
     '<div id="lignesDoc"></div>' +
     '<button class="btn2" onclick="addLigneDoc()">+ Ajouter une ligne</button>' +
     '<p id="docTotaux" style="margin:12px 0"></p>' +
-    '<div class="row noprint" style="align-items:stretch"><button class="btnG" id="btnSaveDoc" onclick="saveDocument()" style="flex:1;padding:13px">Enregistrer en brouillon</button>' +
-    '<button class="btn2 hidden" id="btnCancelDocEdit" onclick="annulerModificationDocument()" style="padding:13px">Annuler la modification</button></div>' +
-    '<div id="offlineQueueBox"></div>' +
+    '<button class="btnG" id="btnSaveDoc" onclick="saveDocument()" style="width:100%;padding:13px">Enregistrer en brouillon</button>' +
     '<h3 style="margin-top:26px">Documents enregistrés</h3><div id="documentsList"></div>';
   updateTiersDocumentOptions();
-  updateNumeroDocumentFields();
   addLigneDoc();
   updateDocumentsList();
-  updateOfflineUi();
 }
 function updateDocumentsList(){
   if(!$('documentsList')) return;
@@ -2777,128 +2515,28 @@ function updateDocumentsList(){
       '<div class="small">'+esc(compteLabel(l.compte_id))+'</div></td>'+
       '<td class="num">'+fmt(l.quantite)+'</td><td class="num">'+fmt(l.montant_ht)+'</td>'+
       '<td class="num">'+fmt(l.montant_tva)+'</td><td class="num">'+fmt(l.montant_ttc)+'</td></tr>');
-    const brouillon=documentEstBrouillon(d);
-    const modifiable=brouillon && (d.type_document==='facture_achat' || d.type_document==='facture_vente');
-    const valide=documentEstValide(d);
-    const paye=docPaye(d.id), reste=docReste(d), numAffiche=docNumero(d), anOuverture=documentEstAN(d);
+    const brouillon=String(d.statut||'brouillon')==='brouillon';
+    const valide=String(d.statut||'')==='valide';
+    const paye=docPaye(d.id), reste=docReste(d);
     return '<div class="card" style="background:#f8fafc;margin:0 0 10px">'+
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">'+
       '<b>'+dfr(d.date_document)+' • '+esc(docTypeLabel(d.type_document))+'</b>'+
-      (d.statut?'<span class="badge">'+esc(d.statut)+'</span>':'')+
-      (anOuverture?' <span class="badge">AN sans écriture</span>':(String(d.notes||'').includes('FACTURE ANTERIEURE')?' <span class="badge">Antérieure / ouverture</span>':''))+'</div>'+
-      '<div style="display:flex;gap:10px;align-items:flex-start;margin-top:6px">'+pieceDocThumbHtml(d)+'<div style="flex:1;min-width:0">'+
-      '<div><b>'+esc(d.tiers_nom_snapshot || tiersLabel(d.tiers_id) || '')+'</b></div>'+
-      '<div class="small">'+(numAffiche?(isVente(d)?'N° original : ':'Numéro interne : ')+esc(numAffiche)+' • ':'')+
-      ((d.reference_externe && d.reference_externe!==numAffiche)?'Référence : '+esc(d.reference_externe)+' • ':'')+
+      (d.statut?'<span class="badge">'+esc(d.statut)+'</span>':'')+'</div>'+
+      '<div style="margin-top:5px"><b>'+esc(d.tiers_nom_snapshot || tiersLabel(d.tiers_id) || '')+'</b></div>'+
+      '<div class="small">'+(d.numero?'Numéro : '+esc(d.numero)+' • ':'')+
+      (d.reference_externe?'Référence : '+esc(d.reference_externe)+' • ':'')+
       'HT '+fmt(d.total_ht)+' • TVA '+fmt(d.total_tva)+' • TTC <b>'+fmt(d.total_ttc)+'</b>'+
       (num(d.droit_timbre)?' • Timbre '+fmt(d.droit_timbre):'')+'</div>'+
       (valide?'<div class="small">Total à payer <b>'+fmt(docTotal(d))+'</b> • Payé <b>'+fmt(paye)+'</b> • Reste <b>'+fmt(reste)+'</b></div>':'')+
-      pieceDocButtonsHtml(d)+'</div></div>'+
       '<div style="margin-top:8px">'+table([['Désignation'],['Qté',1],['HT',1],['TVA',1],['TTC',1]],lignes,'')+'</div>'+
-      (brouillon?'<div class="row noprint">'+(modifiable?'<button class="btn" onclick="modifierDocument(\''+esc(d.id)+'\')">Modifier</button>':'')+ 
-      (anOuverture?'<button class="btnG" onclick="activerDocumentAN(\''+esc(d.id)+'\',this)">Activer pour paiement (AN)</button>':'<button class="btnG" onclick="validateDocument(\''+esc(d.id)+'\',this)">Valider</button>')+
+      (brouillon?'<div class="row noprint"><button class="btnG" onclick="validateDocument(\''+esc(d.id)+'\',this)">Valider</button>'+
       '<button class="btnR" onclick="deleteDocument(\''+esc(d.id)+'\')">Supprimer</button></div>':'')+
-      ((valide && (reste>0.005 || (anOuverture && paye<=0.005)))?'<div class="row noprint">'+(reste>0.005?'<button class="btnG" onclick="goPaiementDocument(\''+esc(d.id)+'\')">'+(docSens(d)==='encaissement'?'💰 Encaisser':'💸 Payer')+' '+fmt(reste)+'</button>':'')+(anOuverture && paye<=0.005?'<button class="btn2" onclick="desactiverDocumentAN(\''+esc(d.id)+'\',this)">Repasser en brouillon</button>':'')+'</div>':'')+
+      ((valide && reste>0.005)?'<div class="row noprint"><button class="btnG" onclick="goPaiementDocument(\''+esc(d.id)+'\')">'+(docSens(d)==='encaissement'?'💰 Encaisser':'💸 Payer')+' '+fmt(reste)+'</button></div>':'')+
       '</div>';
   }).join('') : '<p class="muted">Aucun document</p>';
 }
-
-function documentEstBrouillon(d){
-  return String((d && d.statut) || 'brouillon').toLowerCase()==='brouillon';
-}
-function documentEstAN(d){
-  return String((d && d.notes) || '').includes('AN OUVERTURE - SANS ECRITURE');
-}
-function ensureSelectOption(sel,value,label){
-  if(!sel || value===null || value===undefined || value==='') return;
-  const exists=Array.from(sel.options).some(o=>String(o.value)===String(value));
-  if(!exists){
-    const opt=document.createElement('option');
-    opt.value=value; opt.textContent=label || value;
-    sel.appendChild(opt);
-  }
-}
-function annulerModificationDocument(){
-  if(!DOCUMENT_EDIT_ID) return;
-  if(!confirm('Annuler la modification en cours ? Les changements non enregistrés seront perdus.')) return;
-  DOCUMENT_EDIT_ID=null;
-  renderDocuments();
-  showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
-  msg('appMsg','Modification annulée. Le brouillon enregistré n\'a pas été changé.','ok');
-}
-function modifierDocument(id){
-  if(!requireOnline('La modification d’un brouillon existant')) return;
-  const doc=byId('compta_documents',id);
-  if(!doc){ msg('appMsg','Document introuvable, actualisez la page.','err'); return; }
-  if(!documentEstBrouillon(doc)){
-    msg('appMsg','Ce document n\'est plus en brouillon : il ne peut plus être modifié.','err');
-    return;
-  }
-  if(doc.type_document!=='facture_achat' && doc.type_document!=='facture_vente'){
-    msg('appMsg','Ce type de document ne se modifie pas dans ce formulaire : '+docTypeLabel(doc.type_document),'err');
-    return;
-  }
-  if(DOCUMENT_EDIT_ID && String(DOCUMENT_EDIT_ID)===String(id)){
-    $('docFormTitle').scrollIntoView({behavior:'smooth',block:'start'});
-    return;
-  }
-  if(DOCUMENT_EDIT_ID && !confirm('Une autre modification est en cours. Abandonner ses changements non enregistrés ?')) return;
-  if(!$('dType') || !$('lignesDoc')) renderDocuments();
-
-  DOCUMENT_EDIT_ID=doc.id;
-  ensureSelectOption($('dExercice'),doc.exercice_id,'Exercice du document');
-  $('dExercice').value=doc.exercice_id || '';
-  $('dType').value=doc.type_document;
-  updateNumeroDocumentFields();
-  $('dDate').value=String(doc.date_document || '').slice(0,10);
-  $('dEcheance').value=String(doc.date_echeance || '').slice(0,10);
-  updateTiersDocumentOptions();
-  ensureSelectOption($('dTiers'),doc.tiers_id,doc.tiers_nom_snapshot || tiersLabel(doc.tiers_id) || 'Tiers du document');
-  $('dTiers').value=doc.tiers_id || '';
-  const numeroOriginalDoc=doc.type_document==='facture_vente' ? (numeroOriginalDepuisNotes(doc.notes) || doc.numero || '') : '';
-  if($('dNumero')) $('dNumero').value=numeroOriginalDoc;
-  $('dRef').value=(doc.reference_externe && doc.reference_externe!==numeroOriginalDoc) ? doc.reference_externe : '';
-  $('dNotes').value=notesSansNumeroOriginal(doc.notes || '').replace(/\s*\|?\s*FACTURE ANTERIEURE - OUVERTURE/i,'').replace(/\s*\|?\s*AN OUVERTURE - SANS ECRITURE/i,'').trim();
-  if($('dLienPiece')) $('dLienPiece').value=lienPieceDoc(doc);
-  $('dTimbre').checked=!!doc.appliquer_droit_timbre;
-  if($('dAnOuverture')) $('dAnOuverture').checked=documentEstAN(doc);
-
-  $('lignesDoc').innerHTML='';
-  const lignes=documentLines(doc.id);
-  (lignes.length ? lignes : [null]).forEach(l=>{
-    addLigneDoc();
-    if(!l) return;
-    const boxes=document.querySelectorAll('.ligneDoc');
-    const box=boxes[boxes.length-1];
-    const typeSel=box.querySelector('.ldType');
-    typeSel.value=['produit','service','charge','immobilisation','autre'].includes(l.type_ligne) ? l.type_ligne : 'autre';
-    changeTypeLigneDoc(typeSel);
-    box.querySelector('.ldProduit').value=l.produit_id || '';
-    box.querySelector('.ldProduitText').value=l.produit_id
-      ? (produitLabel(l.produit_id) || ((l.reference_snapshot || '')+' - '+(l.designation || '')))
-      : '';
-    box.querySelector('.ldRef').value=l.reference_snapshot || '';
-    box.querySelector('.ldDesignation').value=l.designation || '';
-    const depotSel=box.querySelector('.ldDepot');
-    ensureSelectOption(depotSel,l.depot_id,(depotLabel(l.depot_id) || 'Dépôt du document')+' (inactif)');
-    depotSel.value=l.depot_id || '';
-    box.querySelector('.ldCompte').value=l.compte_id || '';
-    box.querySelector('.ldCompteText').value=compteLabel(l.compte_id);
-    box.querySelector('.ldQte').value=(l.quantite ?? 1);
-    box.querySelector('.ldPrix').value=(l.prix_unitaire_ht ?? '');
-    box.querySelector('.ldTva').value=(l.taux_tva ?? 20);
-  });
-  calcDocument();
-  $('docFormTitle').textContent='Modifier la facture brouillon';
-  $('btnSaveDoc').textContent='Enregistrer les modifications';
-  $('btnCancelDocEdit').classList.remove('hidden');
-  msg('docMsg','Modification du brouillon : '+(doc.tiers_nom_snapshot || tiersLabel(doc.tiers_id) || '')+' • TTC '+fmt(doc.total_ttc)+'. Enregistrez les modifications avant de valider.','warn');
-  $('docFormTitle').scrollIntoView({behavior:'smooth',block:'start'});
-}
 async function saveDocument(){
   const btn=$('btnSaveDoc');
-  const editId=DOCUMENT_EDIT_ID;
-  const docEdit=editId ? byId('compta_documents',editId) : null;
   const lignes=[];
   document.querySelectorAll('.ligneDoc').forEach(el=>{
     const typeLigne=el.querySelector('.ldType').value || 'autre';
@@ -2926,24 +2564,7 @@ async function saveDocument(){
   });
   const tot=calcDocument();
   const tiers=byId('compta_tiers',$('dTiers').value);
-const typeDoc=$('dType').value;
-  const numeroSaisi=$('dNumero') ? $('dNumero').value.trim() : '';
-  const referenceSaisie=$('dRef').value.trim();
-  const numeroOriginal=typeDoc==='facture_vente' ? numeroSaisi : '';
-  const referenceExterne=referenceSaisie || numeroSaisi || null;
-  const queuePayloads=offlineQueue().map(x=>x.payload || {});
-  const numeroDoublon=numeroOriginal && (rows('compta_documents').some(d=>String(d.id)!==String(editId||'') && d.type_document===typeDoc && docNumero(d).trim().toLowerCase()===numeroOriginal.toLowerCase()) || queuePayloads.some(d=>d.type_document===typeDoc && numeroOriginalDepuisNotes(d.notes || '').trim().toLowerCase()===numeroOriginal.toLowerCase()));
-  const referenceDoublon=typeDoc==='facture_achat' && referenceExterne && (rows('compta_documents').some(d=>String(d.id)!==String(editId||'') && d.type_document===typeDoc && String(d.tiers_id)===String($('dTiers').value) && String(d.reference_externe||'').trim().toLowerCase()===referenceExterne.toLowerCase()) || queuePayloads.some(d=>d.type_document===typeDoc && String(d.tiers_id)===String($('dTiers').value) && String(d.reference_externe||'').trim().toLowerCase()===referenceExterne.toLowerCase()));
-  const exerciceDoc=byId('compta_exercices',$('dExercice').value);
-  const dateDebutExercice=exerciceDoc && exerciceDoc.date_debut ? String(exerciceDoc.date_debut).slice(0,10) : '';
-  const factureAnterieure=!!(dateDebutExercice && $('dDate').value && $('dDate').value<dateDebutExercice);
-  const anOuverture=$('dAnOuverture') ? $('dAnOuverture').checked : false;
-  const lienPiece=$('dLienPiece') ? $('dLienPiece').value.trim() : '';
-  const notesBase=notesSansNumeroOriginal($('dNotes').value).replace(/\s*\|?\s*FACTURE ANTERIEURE - OUVERTURE/i,'').replace(/\s*\|?\s*AN OUVERTURE - SANS ECRITURE/i,'').trim();
-  const notesDocument=[notesBase,numeroOriginal?('N° original: '+numeroOriginal):'',factureAnterieure?'FACTURE ANTERIEURE - OUVERTURE':'',anOuverture?'AN OUVERTURE - SANS ECRITURE':''].filter(Boolean).join(' | ') || null;
   const err =
-    (editId && !docEdit) ? 'Document à modifier introuvable, actualisez la page.' :
-    (editId && !documentEstBrouillon(docEdit)) ? 'Ce document n\'est plus en brouillon : modification impossible.' :
     !$('dExercice').value ? 'Choisissez un exercice.' :
     !$('dDate').value ? 'Entrez la date du document.' :
     !tiers ? ($('dType').value==='facture_achat' ? 'Choisissez un fournisseur.' : 'Choisissez un client.') :
@@ -2953,22 +2574,14 @@ const typeDoc=$('dType').value;
     lignes.some(l=>l.type_ligne==='produit' && !l.produit_id) ? 'Chaque ligne Produit doit avoir un produit choisi dans la liste.' :
     lignes.some(l=>l.type_ligne==='produit' && !l.depot_id) ? 'Chaque ligne Produit doit avoir un dépôt.' :
     ($('dType').value==='facture_vente' && lignes.some(l=>l.type_ligne==='charge' || l.type_ligne==='immobilisation')) ? 'Charge et Immobilisation sont interdites en facture vente.' :
-    (anOuverture && !factureAnterieure) ? 'AN / ouverture : la date du document doit être avant le début de l\'exercice.' :
-    (typeDoc==='facture_achat' && !referenceExterne) ? 'Entrez le N° de la facture fournisseur.' :
-    numeroDoublon ? 'N° facture vente original déjà utilisé : '+numeroOriginal :
-    referenceDoublon ? 'Facture fournisseur déjà enregistrée pour ce fournisseur : '+referenceExterne :
-lignes.some(l=>!l.compte_id) ? 'Chaque ligne doit avoir un compte choisi dans la liste.' :
+    lignes.some(l=>!l.compte_id) ? 'Chaque ligne doit avoir un compte choisi dans la liste.' :
     lignes.some(l=>l.quantite<=0) ? 'Quantité invalide.' :
-    (lienPiece && !/^https?:\/\//i.test(lienPiece)) ? 'Lien Drive invalide : il doit commencer par https://' :
     tot.ht<=0 ? 'Total HT invalide.' : '';
   if(err){ msg('docMsg',err,'err'); return; }
-  if(editId && (OFFLINE_MODE || !navigator.onLine)){ msg('docMsg','Modification d’un brouillon existant impossible hors ligne. Reconnectez-vous pour enregistrer cette modification.','err'); return; }
-  if(anOuverture && !confirm('Facture déjà dans AN : aucun achat/vente ni stock ne sera créé. Elle servira seulement au paiement et à la TVA. Enregistrer en brouillon ?')) return;
-  if(factureAnterieure && !anOuverture && !confirm('Facture antérieure à l\'exercice choisi. Vérifiez qu\'elle n\'est pas déjà comprise dans l\'ouverture fournisseur / Balance 2025, sinon l\'achat et la dette seront doublés. Enregistrer en brouillon ?')) return;
   btn.disabled=true; btn.textContent='Enregistrement...';
-  let created=null, payloadOffline=null;
+  let created=null;
   try{
-    const payload={
+    const res=await apiWrite('POST','compta_documents',{
       exercice_id:$('dExercice').value,
       type_document:$('dType').value,
       date_document:$('dDate').value,
@@ -2978,154 +2591,28 @@ lignes.some(l=>!l.compte_id) ? 'Chaque ligne doit avoir un compte choisi dans la
       tiers_ice_snapshot:tiers.ice || null,
       tiers_adresse_snapshot:tiers.adresse || null,
       tiers_ville_snapshot:tiers.ville || null,
-      numero:null,
-      reference_externe:referenceExterne,
+      reference_externe:$('dRef').value.trim() || null,
       total_ht:tot.ht, total_tva:tot.tva, total_ttc:tot.ttc,
       appliquer_droit_timbre:$('dTimbre').checked,
       droit_timbre:tot.timbre, total_a_payer:tot.total,
-      notes:notesDocument
-    };
-    if(lienPiece || rows('compta_documents').some(d=>Object.prototype.hasOwnProperty.call(d,'lien_piece_url'))) payload.lien_piece_url=lienPiece || null;
-    payloadOffline=payload;
-    if(!editId && (OFFLINE_MODE || !navigator.onLine)){
-      queueOfflineDocument(payload,lignes,tiers);
-      DOCUMENT_EDIT_ID=null;
-      renderDocuments();
-      showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
-      msg('appMsg','Facture enregistrée OFFLINE en attente de synchronisation : '+(tiers ? tiers.nom : '')+' • TTC '+fmt(tot.ttc)+'. Ne la ressaisissez pas.','warn');
-      return;
-    }
-    if(editId){
-      const oldLines=documentLines(editId);
-      const resPatch=await apiWrite('PATCH','compta_documents',
-        Object.assign({},payload,{statut:'brouillon'}),
-        'id=eq.'+encodeURIComponent(editId)+'&or=(statut.eq.brouillon,statut.is.null)');
-      const patched=Array.isArray(resPatch)?resPatch[0]:resPatch;
-      if(!patched || !patched.id) throw new Error('Ce document n\'est plus en brouillon : modification refusée.');
-      // Modifier les lignes existantes en place : inserer de nouvelles lignes
-      // avec le meme ordre avant de supprimer les anciennes viole la contrainte
-      // unique (document_id, ordre) de compta_document_lignes.
-      const nbCommun=Math.min(oldLines.length,lignes.length);
-      for(let i=0;i<nbCommun;i++){
-        const resLigne=await apiWrite('PATCH','compta_document_lignes',
-          Object.assign({document_id:editId},lignes[i]),
-          'id=eq.'+encodeURIComponent(oldLines[i].id));
-        const patchedLigne=Array.isArray(resLigne)?resLigne[0]:resLigne;
-        if(!patchedLigne || !patchedLigne.id) throw new Error('Modification de la ligne '+(i+1)+' refusée.');
-      }
-      if(lignes.length>oldLines.length){
-        await apiWrite('POST','compta_document_lignes',
-          lignes.slice(oldLines.length).map(l=>Object.assign({document_id:editId},l)));
-      }
-      if(oldLines.length>lignes.length){
-        const surplus=oldLines.slice(lignes.length);
-        await apiWrite('DELETE','compta_document_lignes',null,
-          'id=in.('+surplus.map(l=>encodeURIComponent(l.id)).join(',')+')');
-      }
-    }else{
-      const res=await apiWrite('POST','compta_documents',payload);
-      created=Array.isArray(res)?res[0]:res;
-      if(!created || !created.id) throw new Error('Document créé sans id retourné.');
-      await apiWrite('POST','compta_document_lignes',
-        lignes.map(l=>Object.assign({document_id:created.id},l)));
-    }
-    DOCUMENT_EDIT_ID=null;
+      notes:$('dNotes').value.trim() || null
+    });
+    created=Array.isArray(res)?res[0]:res;
+    if(!created || !created.id) throw new Error('Document créé sans id retourné.');
+    await apiWrite('POST','compta_document_lignes',
+      lignes.map(l=>Object.assign({document_id:created.id},l)));
     await loadAll();
     showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
-    msg('appMsg',(editId?'Brouillon modifié : TTC ':'Document enregistré en brouillon : TTC ')+fmt(tot.ttc),'ok');
+    msg('appMsg','Document enregistré en brouillon : TTC '+fmt(tot.ttc),'ok');
   }catch(e){
-    if(!editId && !created && payloadOffline && isNetworkError(e)){
-      queueOfflineDocument(payloadOffline,lignes,tiers);
-      DOCUMENT_EDIT_ID=null;
-      renderDocuments();
-      showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
-      msg('appMsg','Connexion perdue : facture gardée OFFLINE en attente de synchronisation : '+(tiers ? tiers.nom : '')+' • TTC '+fmt(tot.ttc)+'. Ne la ressaisissez pas.','warn');
-      return;
-    }
     if(created && created.id){
       try{ await apiWrite('DELETE','compta_documents',null,'id=eq.'+encodeURIComponent(created.id)); }catch(_){}
     }
     msg('docMsg',e.message,'err');
-    btn.disabled=false; btn.textContent=editId?'Enregistrer les modifications':'Enregistrer en brouillon';
-  }
-}
-async function activerDocumentAN(id, btn){
-  if(!requireOnline('L’activation AN')) return;
-  if(DOCUMENT_EDIT_ID){ msg('appMsg','Enregistrez ou annulez d\'abord la modification du brouillon en cours.','warn'); return; }
-  const doc=byId('compta_documents',id);
-  if(!doc || !documentEstAN(doc)){ msg('appMsg','Document AN introuvable. Cochez AN / ouverture dans le brouillon puis enregistrez.','err'); return; }
-  if(!confirm('Activer cette facture AN pour le paiement ? Aucune écriture d\'achat/vente ni mouvement de stock ne sera créé. L\'AN doit déjà contenir la dette/créance et la TVA.')) return;
-  if(btn){ btn.disabled=true; btn.textContent='Activation AN...'; }
-  try{
-    const refAN=String(doc.reference_externe || numeroOriginalDepuisNotes(doc.notes) || doc.id);
-    const sequencesAN=rows('compta_documents')
-      .filter(d=>String(d.exercice_id)===String(doc.exercice_id) && String(d.type_document)===String(doc.type_document) && num(d.numero_sequence)>=900000)
-      .map(d=>num(d.numero_sequence));
-    const numeroSequenceAN=(num(doc.numero_sequence)>=900000)
-      ? num(doc.numero_sequence)
-      : (sequencesAN.length ? Math.max.apply(null,sequencesAN)+1 : 900001);
-    let numeroAN='AN-'+refAN.replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
-    if(rows('compta_documents').some(d=>String(d.id)!==String(id) && String(d.exercice_id)===String(doc.exercice_id) && String(d.type_document)===String(doc.type_document) && String(d.numero||'')===numeroAN)){
-      numeroAN=numeroAN+'-'+numeroSequenceAN;
-    }
-    const maintenant=new Date().toISOString();
-    const patchAN={statut:'valide',numero:numeroAN,numero_sequence:numeroSequenceAN,valide_le:maintenant};
-    const utilisateur=(SESSION && SESSION.email) || 'Admin';
-    if('date_validation' in doc) patchAN.date_validation=maintenant;
-    if('date_valide' in doc) patchAN.date_valide=maintenant;
-    if('valide_par' in doc) patchAN.valide_par=utilisateur;
-    if('validation_par' in doc) patchAN.validation_par=utilisateur;
-    if('validee_par' in doc) patchAN.validee_par=utilisateur;
-    if('date_echeance' in doc && !doc.date_echeance) patchAN.date_echeance=doc.date_document;
-    const tiersAN=byId('compta_tiers',doc.tiers_id);
-    if(tiersAN){
-      if('tiers_nom_snapshot' in doc && !doc.tiers_nom_snapshot) patchAN.tiers_nom_snapshot=tiersAN.nom || null;
-      if('tiers_ice_snapshot' in doc && !doc.tiers_ice_snapshot) patchAN.tiers_ice_snapshot=tiersAN.ice || null;
-      if('tiers_adresse_snapshot' in doc && !doc.tiers_adresse_snapshot) patchAN.tiers_adresse_snapshot=tiersAN.adresse || null;
-      if('tiers_ville_snapshot' in doc && !doc.tiers_ville_snapshot) patchAN.tiers_ville_snapshot=tiersAN.ville || null;
-    }
-    const res=await apiWrite('PATCH','compta_documents',patchAN,
-      'id=eq.'+encodeURIComponent(id)+'&or=(statut.eq.brouillon,statut.is.null)');
-    const patched=Array.isArray(res)?res[0]:res;
-    if(!patched || !patched.id) throw new Error('Activation AN refusée : document plus en brouillon.');
-    await loadAll();
-    showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
-    msg('appMsg','Facture AN activée pour paiement, sans écriture d\'achat/vente. Cliquez Payer ou Encaisser.','ok');
-  }catch(e){
-    msg('appMsg',e.message,'err');
-    if(btn){ btn.disabled=false; btn.textContent='Activer pour paiement (AN)'; }
-  }
-}
-async function desactiverDocumentAN(id, btn){
-  const doc=byId('compta_documents',id);
-  if(!doc || !documentEstAN(doc)){ msg('appMsg','Document AN introuvable.','err'); return; }
-  if(docPaye(id)>0.005){ msg('appMsg','Impossible : un paiement validé est déjà lié à cette facture AN.','err'); return; }
-  if(!confirm('Repasser cette facture AN en brouillon pour la modifier ?')) return;
-  if(btn){ btn.disabled=true; btn.textContent='Retour brouillon...'; }
-  try{
-    const patchBrouillon={statut:'brouillon',numero:null,numero_sequence:null,valide_le:null};
-    if('date_validation' in doc) patchBrouillon.date_validation=null;
-    if('date_valide' in doc) patchBrouillon.date_valide=null;
-    if('valide_par' in doc) patchBrouillon.valide_par=null;
-    if('validation_par' in doc) patchBrouillon.validation_par=null;
-    if('validee_par' in doc) patchBrouillon.validee_par=null;
-    const res=await apiWrite('PATCH','compta_documents',patchBrouillon,
-      'id=eq.'+encodeURIComponent(id)+'&statut=eq.valide');
-    const patched=Array.isArray(res)?res[0]:res;
-    if(!patched || !patched.id) throw new Error('Retour en brouillon refusé.');
-    await loadAll();
-    showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
-    msg('appMsg','Facture AN repassée en brouillon.','ok');
-  }catch(e){
-    msg('appMsg',e.message,'err');
-    if(btn){ btn.disabled=false; btn.textContent='Repasser en brouillon'; }
+    btn.disabled=false; btn.textContent='Enregistrer en brouillon';
   }
 }
 async function validateDocument(id, btn){
-  if(!requireOnline('La validation d’un document')) return;
-  if(DOCUMENT_EDIT_ID){ msg('appMsg','Enregistrez ou annulez d\'abord la modification du brouillon en cours.','warn'); return; }
-  const docAValider=byId('compta_documents',id);
-  if(documentEstAN(docAValider)){ msg('appMsg','Document AN : utilisez Activer pour paiement (AN), pas Valider, pour ne pas créer un achat/vente en double.','warn'); return; }
   if(!confirm('Valider ce document ? L\'écriture comptable sera générée.')) return;
   if(btn){ btn.disabled=true; btn.textContent='Validation...'; }
   try{
@@ -3136,16 +2623,13 @@ async function validateDocument(id, btn){
     await loadAll();
     const doc=byId('compta_documents',id);
     showTab('documents', document.querySelector('nav button[data-tab="documents"]'));
-    const numOriginalValide=numeroOriginalDepuisNotes(doc && doc.notes);
-    msg('appMsg','Document validé'+(numOriginalValide ? ' : N° original '+numOriginalValide : (doc && doc.numero ? ' : '+doc.numero : ''))+'. Vérifiez le Journal.','ok');
+    msg('appMsg','Document validé'+(doc && doc.numero ? ' : '+doc.numero : '')+'. Vérifiez le Journal.','ok');
   }catch(e){
     msg('appMsg',e.message,'err');
     if(btn){ btn.disabled=false; btn.textContent='Valider'; }
   }
 }
 async function deleteDocument(id){
-  if(!requireOnline('La suppression d’un document')) return;
-  if(DOCUMENT_EDIT_ID){ msg('appMsg','Enregistrez ou annulez d\'abord la modification du brouillon en cours.','warn'); return; }
   if(!confirm('Supprimer ce document brouillon et ses lignes ?')) return;
   try{
     await apiWrite('DELETE','compta_document_lignes',null,'document_id=eq.'+encodeURIComponent(id));
@@ -3239,7 +2723,7 @@ function docsDetailTable(title, docs, achat){
 /* ===== État des ventes + Déduction TVA (développés depuis les modèles Excel) =====
    Principe : aucune saisie dans ces pages. Elles lisent les documents validés
    et leurs paiements. Corriger une ligne = corriger la facture ou le paiement. */
-let EV_BASE = 'encaissement';      // facturation | encaissement
+let EV_BASE = 'facturation';      // facturation | encaissement
 let EV_CAT = '';                  // '' | Société identifiée | Divers local | Export
 let EV_MODE = '';                 // '' | espece | cheque | virement | effet | carte | autre | non_encaisse
 let DED_BASE = 'paiement';        // paiement (modèle du comptable) | facture
@@ -3306,25 +2790,6 @@ function paiementsDoc(d){
     .sort((a,b) => String(a.pay.date_paiement).localeCompare(String(b.pay.date_paiement)));
 }
 function paiementsDocPeriode(d){ return paiementsDoc(d).filter(x => inPeriod(x.pay.date_paiement)); }
-function numeroOriginalDepuisNotes(notes){ const m=String(notes || '').match(/N° original\s*:\s*([^|]+)/i); return m ? m[1].trim() : ''; }
-function notesSansNumeroOriginal(notes){ return String(notes || '').replace(/\s*\|?\s*N° original\s*:\s*[^|]+/i,'').trim(); }
-function docNumero(d){ return numeroOriginalDepuisNotes(d.notes) || d.numero || (isVente(d) ? (d.reference_externe || '') : ''); }
-function periodeDeclCode(){
-const d=$('fDebut').value, f=$('fFin').value;
-if(!d || !f) return '';
-const q={'01-01':'1T','04-01':'2T','07-01':'3T','10-01':'4T'}[d.slice(5)];
-const fins={'03-31':'1T','06-30':'2T','09-30':'3T','12-31':'4T'}[f.slice(5)];
-return (q && q===fins && d.slice(0,4)===f.slice(0,4)) ? q+'_'+d.slice(0,4) : '';
-}
-function paiementRegularisationDeduction(p){
-const code=periodeDeclCode();
-if(!code) return false;
-const notes=String((p && p.notes) || '').toUpperCase().replace(/[^A-Z0-9]+/g,'_');
-return notes.includes('REGULARISATION_TVA_'+code) || notes.includes('REG_TVA_'+code);
-}
-function paiementsDocDeductionPeriode(d){
-return paiementsDoc(d).filter(x => inPeriod(x.pay.date_paiement) || paiementRegularisationDeduction(x.pay));
-}
 function tauxDoc(d){
   const taux = [...new Set(documentLines(d.id).map(l => num(l.taux_tva)))].sort((a,b)=>b-a);
   return taux;
@@ -3358,7 +2823,7 @@ function docsDeclBase(type){
 }
 function alertesDocCommunes(d, achat){
   const a = [];
-  const ref = achat ? (d.reference_externe || d.numero) : docNumero(d);
+  const ref = achat ? (d.reference_externe || d.numero) : d.numero;
   if(!ref) a.push(achat ? 'N° facture fournisseur manquant' : 'N° facture manquant');
   const ice = docIce(d);
   if(achat && !docIf(d)) a.push('Fournisseur sans IF');
@@ -3439,26 +2904,26 @@ function renderEtatVentes(){
   if(EV_MODE === 'non_encaisse') lignes = lignes.filter(x => x.reste > 0.005);
   else if(EV_MODE) lignes = lignes.filter(x => x.modes.includes(EV_MODE));
   lignes.sort((a,b) => String(a.dateTri).localeCompare(String(b.dateTri)) ||
-    String(docNumero(a.d) || '').localeCompare(String(docNumero(b.d) || '')));
+    String(a.d.numero || '').localeCompare(String(b.d.numero || '')));
 
   // Doublons de numéro dans la sélection
   const compteNum = {};
-  lignes.forEach(x => { const n=docNumero(x.d); if(n) compteNum[n] = (compteNum[n] || 0) + 1; });
-  lignes.forEach(x => { const n=docNumero(x.d); if(n && compteNum[n] > 1) x.alertes.push('N° en double'); });
+  lignes.forEach(x => { if(x.d.numero) compteNum[x.d.numero] = (compteNum[x.d.numero] || 0) + 1; });
+  lignes.forEach(x => { if(x.d.numero && compteNum[x.d.numero] > 1) x.alertes.push('N° en double'); });
 
   const tot = lignes.reduce((s,x)=>({ht:s.ht+x.ht, tva:s.tva+x.tva, ttc:s.ttc+x.ttc,
     timbre:s.timbre+x.timbre, enc:s.enc+x.encaisse, reste:s.reste+x.reste}),
     {ht:0,tva:0,ttc:0,timbre:0,enc:0,reste:0});
   const nbAlertes = lignes.filter(x => x.alertes.length).length;
 
-  EV_ROWS_CSV = lignes.map((x,i) => [i+1, dfr(x.d.date_document), docNumero(x.d) || '', docNom(x.d), x.cat,
+  EV_ROWS_CSV = lignes.map((x,i) => [i+1, dfr(x.d.date_document), x.d.numero || '', docNom(x.d), x.cat,
     docIce(x.d), docIf(x.d), tauxLabel(x.d), x.ht.toFixed(2), x.tva.toFixed(2), x.ttc.toFixed(2),
     x.timbre.toFixed(2), x.modes.map(modeLabel).join(' + ') || 'Non encaissé', x.datesEnc,
     x.encaisse.toFixed(2), x.reste.toFixed(2), x.alertes.join(' • ')]);
 
   const body = lignes.map((x,i) =>
     '<tr' + (x.alertes.length ? ' class="declAlerte"' : '') + '><td>' + (i+1) + '</td><td>' + dfr(x.d.date_document) +
-    '</td><td>' + esc(docNumero(x.d) || '') + '</td><td style="white-space:normal;min-width:170px"><b>' + esc(docNom(x.d)) + '</b>' +
+    '</td><td>' + esc(x.d.numero || '') + '</td><td style="white-space:normal;min-width:170px"><b>' + esc(docNom(x.d)) + '</b>' +
     (x.signe < 0 ? ' <span class="badge">Avoir</span>' : '') + '</td><td>' + esc(x.cat) +
     '</td><td>' + esc(docIce(x.d)) + '</td><td>' + esc(docIf(x.d)) + '</td><td>' + esc(tauxLabel(x.d)) +
     '</td><td class="num">' + fmt(x.ht) + '</td><td class="num">' + fmt(x.tva) + '</td><td class="num">' + fmt(x.ttc) +
@@ -3499,13 +2964,13 @@ function renderEtatVentes(){
     ' • Base : <b>' + (EV_BASE === 'encaissement' ? 'Encaissement' : 'Facturation') + '</b>' +
     (nbNonValides ? ' • Documents vente non validés exclus : <b>' + nbNonValides + '</b>' : '') + '</p>' +
     (EV_BASE === 'encaissement'
-      ? '<p class="small">Régime <b>encaissement confirmé</b> : seules les factures encaissées dans la période sont affichées, et HT / TVA / TTC sont <b>proratisés</b> sur le montant encaissé dans la période.</p>'
+      ? '<div class="warn">Base encaissement : seules les factures encaissées dans la période sont affichées, et HT / TVA / TTC sont <b>proratisés</b> sur le montant encaissé dans la période.</div>'
       : '<p class="small">Base facturation : factures validées dont la date est dans la période choisie en haut (Exercice / Date début / Date fin).</p>') +
     trimestreButtons() +
     '<div class="row noprint">' +
     '<div><label>Base</label><select onchange="setEvBase(this.value)">' +
-    '<option value="facturation"' + (EV_BASE==='facturation'?' selected':'') + '>Facturation (contrôle)</option>' +
-    '<option value="encaissement"' + (EV_BASE==='encaissement'?' selected':'') + '>Encaissement (régime confirmé)</option></select></div>' +
+    '<option value="facturation"' + (EV_BASE==='facturation'?' selected':'') + '>Facturation (date facture)</option>' +
+    '<option value="encaissement"' + (EV_BASE==='encaissement'?' selected':'') + '>Encaissement (date paiement)</option></select></div>' +
     '<div><label>Catégorie</label><select onchange="setEvCat(this.value)">' +
     '<option value="">Toutes</option>' +
     ['Société identifiée','Divers local','Export'].map(c =>
@@ -3574,12 +3039,9 @@ function renderDeductionTVA(){
     if(tauxDoc(d).length > 1) alertesBase.push('Plusieurs taux TVA sur la facture');
     const totalPayer = docTotal(d);
     if(DED_BASE === 'paiement'){
-      paiementsDocDeductionPeriode(d).forEach(p => {
+      paiementsDocPeriode(d).forEach(p => {
         const ratio = totalPayer > 0 ? Math.min(p.montant / totalPayer, 1) : 0;
         const alertes = alertesBase.slice();
-if(paiementRegularisationDeduction(p.pay) && !inPeriod(p.pay.date_paiement)) alertes.push('Régularisation déduction : paiement antérieur reporté sur cette période');
-        if(String(d.date_document).slice(0,4)<String(p.pay.date_paiement).slice(0,4)) alertes.push('Facture antérieure payée sur la période');
-        if(documentEstAN(d)) alertes.push('Facture AN déjà en ouverture');
         if(ratio < 0.999) alertes.push('Paiement partiel : TVA proratisée');
         if(String(p.pay.date_paiement) < String(d.date_document).slice(0,10)) alertes.push('Payée avant la date de facture');
         if(p.pay.mode_paiement === 'espece' && p.montant > 5000) alertes.push('Espèces > 5 000 DH : vérifier la déductibilité');
@@ -3664,7 +3126,7 @@ if(paiementRegularisationDeduction(p.pay) && !inPeriod(p.pay.date_paiement)) ale
     (ent.ice ? ' • ICE ' + esc(ent.ice) : '') +
     (nbNonValides ? ' • Documents achat non validés exclus : <b>' + nbNonValides + '</b>' : '') + '</p>' +
     (DED_BASE === 'paiement'
-      ? '<p class="small">Base <b>paiement</b> (comme le modèle du comptable) : une facture entre dans le trimestre de son <b>date de paiement</b>. Exception régularisation : un paiement antérieur oublié peut être reporté sur ce trimestre si les Notes du paiement contiennent <b>REGULARISATION TVA 4T_2026</b> (adapter le trimestre), sans changer la date réelle du paiement. Paiement partiel = TVA proratisée, une ligne par paiement.</p>'
+      ? '<p class="small">Base <b>paiement</b> (comme le modèle du comptable) : une facture entre dans le trimestre de son <b>date de paiement</b>, même si elle est datée du trimestre précédent. Paiement partiel = TVA proratisée, une ligne par paiement.</p>'
       : '<div class="warn">Base <b>facture</b> : affichage de contrôle seulement. Pour le relevé officiel, revenir à la base paiement.</div>') +
     trimestreButtons() +
     '<div class="row noprint">' +
@@ -3730,7 +3192,7 @@ function renderDeclarations(){
   docsDeclBase('achat').forEach(d=>{
     const total=docTotal(d); if(total<=0) return;
     const split=tvaDocumentSplit(d);
-    paiementsDocDeductionPeriode(d).forEach(p=>{
+    paiementsDocPeriode(d).forEach(p=>{
       const ratio=Math.min(p.montant/total,1);
       tvaImmo+=split.immo*ratio; tvaAutres+=split.autres*ratio; nbLignesDed++;
     });
@@ -3738,7 +3200,7 @@ function renderDeclarations(){
   tvaColEnc=round2(tvaColEnc); tvaImmo=round2(tvaImmo); tvaAutres=round2(tvaAutres);
   const tvaDed=round2(tvaImmo+tvaAutres);
   const diff=round2(tvaColEnc-tvaDed);
-  const resultatLabel=diff>0.005 ? 'TVA à payer' : (diff<-0.005 ? 'Crédit de TVA' : 'TVA nette');
+  const resultatLabel=diff>0.005 ? 'TVA à payer (indicatif)' : (diff<-0.005 ? 'Crédit de TVA (indicatif)' : 'TVA nette (indicatif)');
   const ecs={}; filteredEcritures().forEach(e=>ecs[String(e.id)]=e);
   const salaireLines=filteredLines().filter(l=>{
     const c=byId('compta_comptes',l.compte_id);
@@ -3752,16 +3214,16 @@ function renderDeclarations(){
   $('tab-declarations').innerHTML='<h2>Déclarations</h2>'+
     '<p class="small"><b>'+esc(declPeriodeLabel())+'</b> • Seuls les documents <b>validés</b> sont comptés.'+
     (nbNonValides ? ' Documents non validés exclus : <b>'+nbNonValides+'</b>.' : '')+'</p>'+
-    '<div class="warn">Régime <b>encaissement confirmé</b> : TVA collectée = <b>encaissements</b> de la période. '+
-    'l\'Déduction = <b>paiements</b> de la période + régularisations marquées dans les Notes du paiement. '+
-    'La facturation reste un affichage de contrôle. Résultat hors crédit antérieur et hors prorata.</div>'+
+    '<div class="warn">Deux bases différentes, à ne pas mélanger : la <b>facturation</b> suit la date de facture, '+
+    'l\'<b>encaissement / paiement</b> suit la date de paiement. Le relevé de déduction du comptable est en base paiement. '+
+    'La TVA nette ci-dessous est <b>indicative</b> tant que le régime TVA (encaissement ou débit) n\'est pas confirmé.</div>'+
     '<div class="grid2">'+
-    '<div class="card" style="margin:0"><span class="small">TVA collectée — facturation (contrôle)</span><h3>'+fmt(tvaColFact)+'</h3></div>'+
-    '<div class="card" style="margin:0"><span class="small">TVA collectée — encaissement (régime confirmé)</span><h3>'+fmt(tvaColEnc)+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">TVA collectée — facturation</span><h3>'+fmt(tvaColFact)+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">TVA collectée — encaissement</span><h3>'+fmt(tvaColEnc)+'</h3></div>'+
     '<div class="card" style="margin:0"><span class="small">TVA déductible immobilisations (34551) — paiement</span><h3>'+fmt(tvaImmo)+'</h3></div>'+
     '<div class="card" style="margin:0"><span class="small">TVA déductible autres charges (34552) — paiement</span><h3>'+fmt(tvaAutres)+'</h3></div>'+
-    '<div class="card" style="margin:0"><span class="small">TVA déductible totale — paiement + régularisation</span><h3>'+fmt(tvaDed)+'</h3></div>'+
-    '<div class="card" style="margin:0"><span class="small">'+resultatLabel+'<br>encaissement − déduction, hors crédit antérieur</span><h3>'+fmt(Math.abs(diff))+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">TVA déductible totale — paiement</span><h3>'+fmt(tvaDed)+'</h3></div>'+
+    '<div class="card" style="margin:0"><span class="small">'+resultatLabel+'<br>encaissement − déduction</span><h3>'+fmt(Math.abs(diff))+'</h3></div>'+
     '</div>'+
     '<div class="row noprint" style="margin-top:12px">'+
     '<div><button class="btn" onclick="showTab(\'etatventes\',document.querySelector(\'nav button[data-tab=etatventes]\'))">État des ventes ('+ventes.length+' factures période)</button></div>'+
@@ -3799,7 +3261,7 @@ function modeLabel(v){
 }
 function payDocOptions(exerciceId, sens, tiersId, selectedId){
   const docs=rows('compta_documents').filter(d=>{
-    if(!documentEstValide(d)) return false;
+    if(String(d.statut)!=='valide') return false;
     if(exerciceId && String(d.exercice_id)!==String(exerciceId)) return false;
     if(sens && docSens(d)!==sens) return false;
     if(tiersId && String(d.tiers_id)!==String(tiersId)) return false;
@@ -3807,7 +3269,7 @@ function payDocOptions(exerciceId, sens, tiersId, selectedId){
   }).sort((a,b)=>String(a.date_document).localeCompare(String(b.date_document)));
   return '<option value="">— Sans document (avance) —</option>' + docs.map(d=>
     '<option value="'+esc(d.id)+'"'+(String(d.id)===String(selectedId)?' selected':'')+'>'+
-    esc((documentEstAN(d)?'AN • ':'')+(docNumero(d)||d.reference_externe||docTypeLabel(d.type_document))+' • '+(d.tiers_nom_snapshot||tiersLabel(d.tiers_id))+' • Reste '+fmt(docReste(d)))+
+    esc((d.numero||docTypeLabel(d.type_document))+' • '+(d.tiers_nom_snapshot||tiersLabel(d.tiers_id))+' • Reste '+fmt(docReste(d)))+
     '</option>').join('');
 }
 function refreshPayDocuments(){
@@ -3840,7 +3302,7 @@ function renderPaiements(){
                   : (ex.find(e=>String(e.id)===exSel) || ex[0]);
   const sens=doc ? docSens(doc) : 'encaissement';
   const tiersId=doc ? doc.tiers_id : '';
-  const dateDef=doc ? ((documentEstAN(doc) && exObj && exObj.date_debut) ? String(exObj.date_debut).slice(0,10) : String(doc.date_document).slice(0,10)) : new Date().toISOString().slice(0,10);
+  const dateDef=doc ? String(doc.date_document).slice(0,10) : new Date().toISOString().slice(0,10);
   const tiers=rows('compta_tiers').slice().sort((a,b)=>String(a.nom).localeCompare(String(b.nom)));
   const comptesFin=rows('compta_comptes_financiers').filter(c=>c.actif!==false)
     .sort((a,b)=>String(a.nom).localeCompare(String(b.nom)));
@@ -3868,7 +3330,7 @@ function renderPaiements(){
     '<div><label>Référence</label><input id="pRef" style="width:100%" placeholder="N° chèque / virement"></div>' +
     '<div><label>Banque du tiers</label><input id="pBanqueTiers" style="width:100%"></div>' +
     '<div><label>Date échéance (chèque)</label><input id="pEcheance" type="date" style="width:100%"></div>' +
-    '<div><label>Notes</label><input id="pNotes" style="width:100%" placeholder="REGULARISATION TVA 4T_2026 si déduction reportée"></div>' +
+    '<div><label>Notes</label><input id="pNotes" style="width:100%"></div>' +
     '</div>' +
     '<div class="row noprint" style="margin-top:12px">' +
     '<button class="btn2" id="btnSavePay" onclick="savePaiement(false)" style="flex:1;padding:13px">Enregistrer en brouillon</button>' +
@@ -3898,7 +3360,7 @@ function updatePaiementsList(){
     const allocs=rows('compta_paiement_allocations').filter(a=>String(a.paiement_id)===String(p.id));
     const allocTxt=allocs.map(a=>{
       const d=byId('compta_documents',a.document_id);
-      return (d?esc(docNumero(d)||d.reference_externe||docTypeLabel(d.type_document)):'Document')+' : '+fmt(a.montant_alloue);
+      return (d?esc(d.numero||docTypeLabel(d.type_document)):'Document')+' : '+fmt(a.montant_alloue);
     }).join(' • ');
     const brouillon=String(p.statut||'brouillon')==='brouillon';
     return '<div class="card" style="background:#f8fafc;margin:0 0 10px">'+
@@ -3918,7 +3380,6 @@ function updatePaiementsList(){
   }).join('') : '<p class="muted">Aucun paiement</p>';
 }
 async function savePaiement(validateAfter){
-  if(!requireOnline('L’enregistrement d’un paiement')) return;
   const btn=$(validateAfter?'btnSaveValPay':'btnSavePay');
   const doc=byId('compta_documents',$('pDocument').value);
   const montant=Math.round(num($('pMontant').value)*100)/100;
@@ -3993,7 +3454,6 @@ async function savePaiement(validateAfter){
   }
 }
 async function validatePaiement(id, btn){
-  if(!requireOnline('La validation d’un paiement')) return;
   if(!confirm('Valider ce paiement ? L\'écriture comptable sera générée.')) return;
   if(btn){ btn.disabled=true; btn.textContent='Validation...'; }
   try{
@@ -4025,16 +3485,17 @@ async function deletePaiement(id){
 async function apiWrite(method, table, body, query){
   const c = config();
   const url = c.url + '/rest/v1/' + table + (query ? '?' + query : '');
-  const out = await authFetchJson(url, {
+  const r = await fetch(url, {
     method: method,
     headers:{
       'apikey':c.key,
+      'Authorization':'Bearer ' + SESSION.access_token,
       'Content-Type':'application/json',
       'Prefer':'return=representation'
     },
     body: body ? JSON.stringify(body) : undefined
   });
-  const r = out.r, j = out.j;
+  const j = await r.json().catch(()=>null);
   if(!r.ok) throw new Error((j && (j.message || j.hint || j.details)) || ('Erreur ' + r.status));
   return j;
 }
@@ -4161,7 +3622,6 @@ function renderSaisie(){
   updateTiersComptePreview();
 }
 async function saveEcriture(valider){
-  if(!requireOnline('La saisie d’écriture')) return;
   const btnB=$('btnSaveEcritureBrouillon');
   const btnV=$('btnSaveEcritureValider');
   const lignes=[];
@@ -4413,7 +3873,6 @@ function updateTiersComptePreview(){
   box.innerHTML = parts.length ? parts.join('<br>') : 'Aucun compte automatique pour le type Autre.';
 }
 async function saveTiers(){
-  if(!requireOnline('La création d’un tiers')) return;
   const nom = $('tNom').value.trim();
   const type = $('tType').value;
   if(!nom){ msg('tiersMsg','Entrez le nom du tiers.','err'); return; }
@@ -4455,7 +3914,6 @@ async function saveTiers(){
   }
 }
 async function saveCompte(){
-  if(!requireOnline('La création d’un compte')) return;
   const code=$('cCode').value.trim(), libelle=$('cLibelle').value.trim();
   if(!code || !libelle){ msg('compteMsg','Entrez le code et le libellé.','err'); return; }
   try{
@@ -4953,8 +4411,8 @@ function setCompteProduitDefault(prefix,code){
 }
 function produitComptesDefautCodes(cat){
   return {
-    matiere_premiere:{achat:'6121',vente:'7111',stock:'3121'},
-    emballage:{achat:'6123',vente:'7111',stock:'3123'},
+    matiere_premiere:{achat:'6121',vente:'',stock:'3121'},
+    emballage:{achat:'6123',vente:'',stock:'3123'},
     produit_fini:{achat:'',vente:'7121',stock:'3151'},
     marchandise:{achat:'6111',vente:'7111',stock:'3111'},
     service:{achat:'',vente:'',stock:''},
@@ -5491,7 +4949,6 @@ function editProduit(id){ PRODUIT_EDIT_ID=id; renderProduits(); $('tab-produits'
 function nouveauDepot(){ DEPOT_EDIT_ID=null; renderProduits(); }
 function editDepot(id){ DEPOT_EDIT_ID=id; renderProduits(); $('tab-produits').scrollIntoView({behavior:'smooth',block:'start'}); }
 async function saveProduit(btn){
-  if(!requireOnline('La création/modification d’un produit')) return;
   const reference=$('pReference').value.trim();
   const designation=$('pDesignation').value.trim();
   const categorie=$('pCategorie').value;
@@ -5551,7 +5008,6 @@ async function deleteProduit(id){
   }catch(e){ msg('appMsg',e.message,'err'); }
 }
 async function saveDepot(btn){
-  if(!requireOnline('La création/modification d’un dépôt')) return;
   const code=$('dCodeDepot').value.trim().toUpperCase();
   const nom=$('dNomDepot').value.trim();
   if(!/^[A-Z0-9-]{2,20}$/.test(code)){ msg('depotMsg','Code dépôt invalide : lettres majuscules, chiffres et tiret, 2 à 20 caractères.','err'); return; }
@@ -5593,30 +5049,14 @@ function renderAll(){
   renderCards(); renderDashboard(); renderJournal(); renderGrandLivre(); renderLettrage();
   renderBalance(); renderPlan(); renderTiers(); renderDeclarations(); renderEtatVentes(); renderDeductionTVA(); updateDocumentsList(); updatePaiementsList(); updateSyncPreview();
 }
-window.addEventListener('online', ()=>{
-  const n=offlineQueue().length;
-  if(n) msg('appMsg','Internet revenu : '+n+' facture(s) offline en attente. Cliquez Synchroniser offline.','warn');
-  updateOfflineUi();
-});
-window.addEventListener('offline', ()=>{
-  if(SESSION && DATA && rows('compta_exercices').length){
-    OFFLINE_MODE=true;
-    setSync('Hors ligne • '+offlineQueue().length+' facture(s) en attente');
-    msg('appMsg','Connexion perdue : nouvelles factures brouillon offline uniquement.','warn');
-  }
-});
 window.addEventListener('load', async ()=>{
-  if('serviceWorker' in navigator){
-    try{ await navigator.serviceWorker.register('sw.js'); }catch(e){ }
-  }
   $('sbUrl').value = localStorage.getItem('compta_officiel_sb_url') || '';
   $('sbKey').value = localStorage.getItem('compta_officiel_sb_key') || '';
   try{ SESSION = JSON.parse(localStorage.getItem('compta_officiel_session') || 'null'); }catch(e){ SESSION=null; }
-  updateOfflineUi();
   if(SESSION && SESSION.access_token){
-    if(navigator.onLine && Date.now() > (SESSION.expires_at || 0) - 60000){
-      const ok = await ensureSessionFresh(true);
-      if(!ok && !localStorage.getItem(OFFLINE_DATA_KEY)){ logout(); return; }
+    if(Date.now() > (SESSION.expires_at || 0) - 60000){
+      const ok = await refreshSession();
+      if(!ok){ logout(); return; }
     }
     await enterApp();
   }
