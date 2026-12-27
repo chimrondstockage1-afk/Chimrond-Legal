@@ -97,7 +97,7 @@ tr.declAlerte td{background:#fef2f2}
 <header>
   <div>
     <h1>CHIMROND SARL — Comptabilité</h1>
-    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-26 • Produits unifiés v11 • Paiement facture AN • Régime encaissement</span></p>
+    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-26 • Produits unifiés v13 • Activation AN sequence • Régime encaissement</span></p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <a class="btn2 noprint" href="https://chimrond.vercel.app/index.html" style="text-decoration:none;color:#111;padding:9px 14px;border-radius:8px;font-weight:700;display:inline-block">🏠 Retour à l’accueil</a>
@@ -2784,8 +2784,34 @@ async function activerDocumentAN(id, btn){
   if(!confirm('Activer cette facture AN pour le paiement ? Aucune écriture d\'achat/vente ni mouvement de stock ne sera créé. L\'AN doit déjà contenir la dette/créance et la TVA.')) return;
   if(btn){ btn.disabled=true; btn.textContent='Activation AN...'; }
   try{
-    const numeroAN='AN-'+(doc.reference_externe || numeroOriginalDepuisNotes(doc.notes) || doc.id);
-    const res=await apiWrite('PATCH','compta_documents',{statut:'valide',numero:numeroAN},
+    const refAN=String(doc.reference_externe || numeroOriginalDepuisNotes(doc.notes) || doc.id);
+    const sequencesAN=rows('compta_documents')
+      .filter(d=>String(d.exercice_id)===String(doc.exercice_id) && String(d.type_document)===String(doc.type_document) && num(d.numero_sequence)>=900000)
+      .map(d=>num(d.numero_sequence));
+    const numeroSequenceAN=(num(doc.numero_sequence)>=900000)
+      ? num(doc.numero_sequence)
+      : (sequencesAN.length ? Math.max.apply(null,sequencesAN)+1 : 900001);
+    let numeroAN='AN-'+refAN.replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+    if(rows('compta_documents').some(d=>String(d.id)!==String(id) && String(d.exercice_id)===String(doc.exercice_id) && String(d.type_document)===String(doc.type_document) && String(d.numero||'')===numeroAN)){
+      numeroAN=numeroAN+'-'+numeroSequenceAN;
+    }
+    const maintenant=new Date().toISOString();
+    const patchAN={statut:'valide',numero:numeroAN,numero_sequence:numeroSequenceAN,valide_le:maintenant};
+    const utilisateur=(SESSION && SESSION.email) || 'Admin';
+    if('date_validation' in doc) patchAN.date_validation=maintenant;
+    if('date_valide' in doc) patchAN.date_valide=maintenant;
+    if('valide_par' in doc) patchAN.valide_par=utilisateur;
+    if('validation_par' in doc) patchAN.validation_par=utilisateur;
+    if('validee_par' in doc) patchAN.validee_par=utilisateur;
+    if('date_echeance' in doc && !doc.date_echeance) patchAN.date_echeance=doc.date_document;
+    const tiersAN=byId('compta_tiers',doc.tiers_id);
+    if(tiersAN){
+      if('tiers_nom_snapshot' in doc && !doc.tiers_nom_snapshot) patchAN.tiers_nom_snapshot=tiersAN.nom || null;
+      if('tiers_ice_snapshot' in doc && !doc.tiers_ice_snapshot) patchAN.tiers_ice_snapshot=tiersAN.ice || null;
+      if('tiers_adresse_snapshot' in doc && !doc.tiers_adresse_snapshot) patchAN.tiers_adresse_snapshot=tiersAN.adresse || null;
+      if('tiers_ville_snapshot' in doc && !doc.tiers_ville_snapshot) patchAN.tiers_ville_snapshot=tiersAN.ville || null;
+    }
+    const res=await apiWrite('PATCH','compta_documents',patchAN,
       'id=eq.'+encodeURIComponent(id)+'&or=(statut.eq.brouillon,statut.is.null)');
     const patched=Array.isArray(res)?res[0]:res;
     if(!patched || !patched.id) throw new Error('Activation AN refusée : document plus en brouillon.');
@@ -2804,7 +2830,13 @@ async function desactiverDocumentAN(id, btn){
   if(!confirm('Repasser cette facture AN en brouillon pour la modifier ?')) return;
   if(btn){ btn.disabled=true; btn.textContent='Retour brouillon...'; }
   try{
-    const res=await apiWrite('PATCH','compta_documents',{statut:'brouillon',numero:null},
+    const patchBrouillon={statut:'brouillon',numero:null,numero_sequence:null,valide_le:null};
+    if('date_validation' in doc) patchBrouillon.date_validation=null;
+    if('date_valide' in doc) patchBrouillon.date_valide=null;
+    if('valide_par' in doc) patchBrouillon.valide_par=null;
+    if('validation_par' in doc) patchBrouillon.validation_par=null;
+    if('validee_par' in doc) patchBrouillon.validee_par=null;
+    const res=await apiWrite('PATCH','compta_documents',patchBrouillon,
       'id=eq.'+encodeURIComponent(id)+'&statut=eq.valide');
     const patched=Array.isArray(res)?res[0]:res;
     if(!patched || !patched.id) throw new Error('Retour en brouillon refusé.');
