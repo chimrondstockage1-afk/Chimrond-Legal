@@ -99,7 +99,7 @@ tr.declAlerte td{background:#fef2f2}
 <header>
   <div>
     <h1>CHIMROND SARL — Comptabilité</h1>
-    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-28 • Ajout modèles • Produits unifiés • Documents compact • Arrondi HT/TVA • Régime encaissement</span></p>
+    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-28 • ICE texte • Produits unifiés • Documents compact • Arrondi HT/TVA • Régime encaissement</span></p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <a class="btn2 noprint" href="https://chimrond.vercel.app/index.html" style="text-decoration:none;color:#111;padding:9px 14px;border-radius:8px;font-weight:700;display:inline-block">🏠 Retour à l’accueil</a>
@@ -205,6 +205,8 @@ let RPC_PARAMS_CACHE = {}; let SESSION_REFRESH_PROMISE = null;
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num = v => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
+const normaliserIce = v => String(v ?? '').replace(/\s/g,'');
+const iceValide = v => !v || /^\d{15}$/.test(v);
 const fmt = v => num(v).toLocaleString('fr-MA',{minimumFractionDigits:2,maximumFractionDigits:2});
 const dfr = v => { if(!v) return ''; const d = new Date(v); return isNaN(d) ? esc(v) : d.toLocaleDateString('fr-FR'); };
 const rows = t => DATA[t] || [];
@@ -2405,12 +2407,12 @@ function ouvrirFicheFournisseur(id){
     (t
       ? fournField('fFournCodeCompte','Code compte fournisseur',codeActuel,{readonly:true})
       : fournField('fFournCodeCompte','Code compte existant (optionnel)','',{placeholder:prochain?('Vide = automatique : '+prochain):'Vide = automatique',inputmode:'numeric'})) +
-    fournField('fFournIce','ICE',v('ice'),{inputmode:'numeric'}) +
-    fournField('fFournIf','Identifiant fiscal (IF)',v('identifiant_fiscal')) +
-    fournField('fFournRc','RC',v('rc')) +
+    fournField('fFournIce','ICE (15 chiffres)',v('ice'),{type:'text',inputmode:'numeric',placeholder:'Ex. 000009011000076',attrs:'pattern="[0-9]*" maxlength="15"'}) +
+    fournField('fFournIf','Identifiant fiscal (IF)',v('identifiant_fiscal'),{type:'text',inputmode:'numeric'}) +
+    fournField('fFournRc','RC',v('rc'),{type:'text',inputmode:'numeric'}) +
     fournField('fFournRcVille','Ville du RC',v('rc_ville')) +
-    fournField('fFournTp','Taxe professionnelle (Patente)',v('taxe_professionnelle')) +
-    fournField('fFournCnss','CNSS',v('cnss')) +
+    fournField('fFournTp','Taxe professionnelle (Patente)',v('taxe_professionnelle'),{type:'text',inputmode:'numeric'}) +
+    fournField('fFournCnss','CNSS',v('cnss'),{type:'text',inputmode:'numeric'}) +
     '</div>' +
     (t ? '' : '<p class="small">Code compte existant : remplissez-le seulement si le compte 4411xxxx existe déjà dans le plan comptable. Sinon laissez vide.</p>') +
     (codeClient ? '<p class="small">Compte client lié : <b>'+esc(codeClient)+'</b> (non modifié ici)</p>' : '') +
@@ -2424,7 +2426,7 @@ function ouvrirFicheFournisseur(id){
     '</div>' +
     '<h3>Banque et paiement</h3><div class="grid2">' +
     fournField('fFournBanque','Banque',v('banque_nom')) +
-    fournField('fFournRib','RIB',v('rib'),{inputmode:'numeric'}) +
+    fournField('fFournRib','RIB',v('rib'),{type:'text',inputmode:'numeric'}) +
     fournSelect('fFournMode','Mode de paiement habituel',v('mode_paiement_habituel'),[['','—'],['especes','Espèces'],['cheque','Chèque'],['virement','Virement'],['effet','Effet'],['carte','Carte'],['autre','Autre']]) +
     fournField('fFournDelai','Délai de paiement (jours)',t?(t.delai_paiement_jours ?? ''):30,{type:'number',attrs:'min="0" step="1" inputmode="numeric"'}) +
     fournSelect('fFournAssujetti','Assujetti à la TVA',t?(t.assujetti_tva===true?'oui':(t.assujetti_tva===false?'non':'')):'',[['','Non renseigné'],['oui','Oui'],['non','Non']]) +
@@ -2510,6 +2512,8 @@ async function saveFicheFournisseur(){
   if(!nom){ msg('ficheFournMsg','Entrez la raison sociale / le nom du fournisseur.','err'); return; }
   const codeCompte=id ? '' : val('fFournCodeCompte').replace(/\s/g,'');
   if(codeCompte && !/^4411\d{4}$/.test(codeCompte)){ msg('ficheFournMsg','Code compte invalide : format 4411xxxx (8 chiffres).','err'); return; }
+  const ice=normaliserIce(val('fFournIce'));
+  if(!iceValide(ice)){ msg('ficheFournMsg','ICE invalide : il doit contenir exactement 15 chiffres, avec les zéros au début. Ex. 000009011000076','err'); return; }
   const email=val('fFournEmail');
   if(email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){ msg('ficheFournMsg','Email invalide.','err'); return; }
   const delaiTxt=val('fFournDelai');
@@ -2520,7 +2524,7 @@ async function saveFicheFournisseur(){
   const valeurs={
     tiers_id:id || null,
     nom:nom,
-    ice:val('fFournIce') || null,
+    ice:ice || null,
     identifiant_fiscal:val('fFournIf') || null,
     rc:val('fFournRc') || null,
     rc_ville:val('fFournRcVille') || null,
@@ -2549,6 +2553,13 @@ async function saveFicheFournisseur(){
     const tiersId=(res && (res.tiers_id || res.id)) || id;
     const avant=id ? byId('compta_tiers',id) : null;
     let actifWarn='';
+    if(tiersId){
+      try{
+        await apiWrite('PATCH','compta_tiers',{ice:ice || null},'id=eq.'+encodeURIComponent(tiersId));
+      }catch(e){
+        actifWarn+=' Attention : ICE non enregistré en texte ('+e.message+'). Exécutez sql_ice_texte.sql dans Supabase.';
+      }
+    }
     if(tiersId && ((!id && !actif) || (avant && ((avant.actif!==false)!==actif)))){
       try{
         await apiWrite('PATCH','compta_tiers',{actif:actif},'id=eq.'+encodeURIComponent(tiersId));
@@ -4489,10 +4500,10 @@ function renderSaisie(){
     '<div><label>Type</label><select id="tType" style="width:100%" onchange="updateTiersComptePreview()"><option value="client">Client</option><option value="fournisseur">Fournisseur</option><option value="client_fournisseur">Client et fournisseur</option><option value="autre">Autre</option></select></div>' +
     '<div><label>Nom *</label><input id="tNom" style="width:100%" oninput="updateTiersComptePreview()"></div>' +
     '<div class="full"><label>Compte tiers automatique</label><div id="tCompteAuto" style="background:#eef4fa;border:1px solid #dbeafe;border-radius:8px;padding:9px 10px;font-size:13px"></div></div>' +
-    '<div><label>ICE</label><input id="tIce" style="width:100%"></div>' +
-    '<div><label>Identifiant fiscal</label><input id="tIf" style="width:100%"></div>' +
-    '<div><label>RC</label><input id="tRc" style="width:100%"></div>' +
-    '<div><label>Taxe professionnelle</label><input id="tTp" style="width:100%"></div>' +
+    '<div><label>ICE (15 chiffres)</label><input id="tIce" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="15" placeholder="Ex. 000009011000076" autocomplete="off" style="width:100%"></div>' +
+    '<div><label>Identifiant fiscal</label><input id="tIf" type="text" inputmode="numeric" autocomplete="off" style="width:100%"></div>' +
+    '<div><label>RC</label><input id="tRc" type="text" inputmode="numeric" autocomplete="off" style="width:100%"></div>' +
+    '<div><label>Taxe professionnelle</label><input id="tTp" type="text" inputmode="numeric" autocomplete="off" style="width:100%"></div>' +
     '<div><label>Ville</label><input id="tVille" style="width:100%"></div>' +
     '<div><label>Téléphone</label><input id="tTel" style="width:100%"></div>' +
     '<div class="full"><label>Adresse</label><input id="tAdresse" style="width:100%"></div>' +
@@ -5629,6 +5640,8 @@ async function saveTiers(){
   const nom = $('tNom').value.trim();
   const type = $('tType').value;
   if(!nom){ msg('tiersMsg','Entrez le nom du tiers.','err'); return; }
+  const ice=normaliserIce($('tIce').value);
+  if(!iceValide(ice)){ msg('tiersMsg','ICE invalide : il doit contenir exactement 15 chiffres, avec les zéros au début. Ex. 000009011000076','err'); return; }
   const btn = $('btnSaveTiers');
   if(btn){ btn.disabled = true; btn.textContent = 'Création du compte tiers...'; }
   try{
@@ -5643,7 +5656,7 @@ async function saveTiers(){
     await apiWrite('POST','compta_tiers',{
       type:type,
       nom:nom,
-      ice:$('tIce').value.trim() || null,
+      ice:ice || null,
       identifiant_fiscal:$('tIf').value.trim() || null,
       rc:$('tRc').value.trim() || null,
       taxe_professionnelle:$('tTp').value.trim() || null,
