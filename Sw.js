@@ -1,4 +1,4 @@
-const CACHE_NAME = 'chimrond-officiel-v22';
+const CACHE_NAME = 'chimrond-officiel-v23-modeles';
 const APP_FILES = ['./comptabilite.html'];
 
 self.addEventListener('install', event => {
