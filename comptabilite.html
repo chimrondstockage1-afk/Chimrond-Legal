@@ -99,7 +99,7 @@ tr.declAlerte td{background:#fef2f2}
 <header>
   <div>
     <h1>CHIMROND SARL — Comptabilité</h1>
-    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-27 • Produits unifiés v22 • Documents compact • Arrondi HT/TVA • Validation immédiate • Paiement immédiat • Régime encaissement</span></p>
+    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-28 • Modèles de saisie • Produits unifiés • Documents compact • Arrondi HT/TVA • Régime encaissement</span></p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <a class="btn2 noprint" href="https://chimrond.vercel.app/index.html" style="text-decoration:none;color:#111;padding:9px 14px;border-radius:8px;font-weight:700;display:inline-block">🏠 Retour à l’accueil</a>
@@ -138,6 +138,7 @@ tr.declAlerte td{background:#fef2f2}
       <button data-tab="dashboard" class="active" onclick="showTab('dashboard',this)">Tableau de bord</button>
       <button data-tab="saisie" onclick="showTab('saisie',this)">✎ Saisie</button>
       <button data-tab="documents" onclick="showTab('documents',this)">Documents</button>
+      <button data-tab="modeles" onclick="showTab('modeles',this)">Modèles</button>
       <button data-tab="paiements" onclick="showTab('paiements',this)">Paiements</button>
       <button data-tab="journal" onclick="showTab('journal',this)">Journal</button>
       <button data-tab="grandlivre" onclick="showTab('grandlivre',this)">Grand Livre</button>
@@ -166,6 +167,7 @@ tr.declAlerte td{background:#fef2f2}
     <section id="tab-dashboard" class="tab card"></section>
     <section id="tab-saisie" class="tab card hidden"></section>
     <section id="tab-documents" class="tab card hidden"></section>
+    <section id="tab-modeles" class="tab card hidden"></section>
     <section id="tab-paiements" class="tab card hidden"></section>
     <section id="tab-journal" class="tab card hidden"></section>
     <section id="tab-grandlivre" class="tab card hidden"></section>
@@ -189,7 +191,8 @@ const TABLES = [
   ['compta_depots','code'],['compta_comptes_financiers','nom'],['compta_numerotation','id'],
   ['compta_documents','date_document'],['compta_document_lignes','id'],['compta_document_pieces','id'],
   ['compta_paiements','date_paiement'],['compta_paiement_allocations','id'],
-  ['compta_ecritures','date_ecriture'],['compta_ecriture_lignes','id'],['compta_stock_mouvements','date_mouvement']
+  ['compta_ecritures','date_ecriture'],['compta_ecriture_lignes','id'],['compta_stock_mouvements','date_mouvement'],
+  ['compta_modeles','nom']
 ];
 let DATA = {}, ERRORS = {}, SESSION = null, SYNC_GESTION = null;
 let FOURNISSEUR_FICHE_ID = undefined; let PRODUIT_EDIT_ID = null, DEPOT_EDIT_ID = null;
@@ -276,7 +279,7 @@ function saveDataCache(){
   }catch(e){
     try{
       const subset={};
-      ['compta_entreprise','compta_exercices','compta_journaux','compta_comptes','compta_tiers','compta_produits','compta_depots','compta_comptes_financiers','compta_documents','compta_document_lignes','compta_paiements','compta_paiement_allocations'].forEach(t=>{ subset[t]=DATA[t] || []; });
+      ['compta_entreprise','compta_exercices','compta_journaux','compta_comptes','compta_tiers','compta_produits','compta_depots','compta_comptes_financiers','compta_documents','compta_document_lignes','compta_paiements','compta_paiement_allocations','compta_modeles'].forEach(t=>{ subset[t]=DATA[t] || []; });
       const savedAt=new Date().toISOString();
       localStorage.setItem(OFFLINE_DATA_KEY, JSON.stringify({saved_at:savedAt,data:subset}));
       OFFLINE_CACHE_AT=savedAt;
@@ -298,6 +301,7 @@ function renderLoadedData(){
   renderAll();
   renderSaisie();
   renderDocuments();
+  renderModeles();
   renderProduits();
   renderPaiements();
   renderSync();
@@ -444,7 +448,7 @@ function downloadInformations(){
     TABLES.forEach(([t])=>{ counts[t]=rows(t).length; });
     const sauvegarde={
       application:'CHIMROND SARL — Comptabilité Officiel',
-      version:'v18',
+      version:'2026-12-28-modeles',
       exported_at:exportedAt.toISOString(),
       mode:OFFLINE_MODE ? 'hors ligne (cache local)' : 'en ligne',
       cache_at:OFFLINE_CACHE_AT || null,
@@ -713,7 +717,7 @@ function renderDashboard(){
   $('tab-dashboard').innerHTML =
     '<h2>Tableau de bord</h2>' +
     (ent ? '<p class="muted">'+esc(ent.raison_sociale || '')+(ent.ice ? ' • ICE '+esc(ent.ice) : '')+(ent.ville ? ' • '+esc(ent.ville) : '')+'</p>' : '<div class="warn">Aucune entreprise trouvée dans compta_entreprise.</div>') +
-    '<h3>Vérification des 17 tables</h3>' +
+    '<h3>Vérification des '+TABLES.length+' tables</h3>' +
     table([['Table'],['Lignes',1],['État']], checks) +
     '<h3>Valeurs trouvées</h3>' +
     '<p class="small"><b>Journaux :</b> '+esc(rows('compta_journaux').map(j=>j.code+' '+j.libelle).join(' • ') || 'aucun')+'<br>' +
@@ -2758,6 +2762,7 @@ function ligneDocHtml(){
   const tvaDef=$('dTvaPrincipal') ? $('dTvaPrincipal').value : 20;
   const detailsOpen=typeDef!=='produit';
   return '<div class="ligneDoc card" style="margin:0 0 8px;background:#f8fafc;padding:10px">' +
+    '<div class="ldTitre" style="font-weight:700;color:#0f3b5e;margin-bottom:6px"></div>' +
     '<div class="grid2">' +
     '<div class="full ldProduitWrap'+((typeDef==='produit' || typeDef==='service')?'':' hidden')+'"><label class="ldProduitLabel">'+(typeDef==='produit'?'Produit *':'Produit (optionnel)')+'</label><input class="ldProduitText" style="width:100%" placeholder="Tapez la référence ou la désignation..." autocomplete="off" oninput="searchProduitDoc(this)" onfocus="searchProduitDoc(this,true)"><input type="hidden" class="ldProduit"><div class="produitResults"></div></div>' +
     '<div><label>Quantité</label><input class="ldQte" type="number" step="0.001" min="0" inputmode="decimal" value="1" style="width:100%" oninput="calcDocument()"></div>' +
@@ -2767,7 +2772,7 @@ function ligneDocHtml(){
     '<div class="ldDetails'+(detailsOpen?'':' hidden')+'" style="margin-top:8px;border-top:1px solid #e2e8f0;padding-top:8px"><div class="grid2">' +
     '<div class="full"><label>Type de ligne</label><select class="ldType" style="width:100%" onchange="changeTypeLigneDoc(this)">'+typeOptions+'</select></div>' +
     '<div><label>Référence</label><input class="ldRef" style="width:100%"></div>' +
-    '<div><label>Désignation *</label><input class="ldDesignation" style="width:100%"></div>' +
+    '<div><label>Désignation *</label><input class="ldDesignation" style="width:100%" oninput="this.closest(\'.ligneDoc\').querySelector(\'.ldTitre\').textContent=this.value"></div>' +
     '<div class="full ldDepotWrap'+(typeDef==='produit'?'':' hidden')+'"><label>Dépôt *</label><select class="ldDepot" style="width:100%">'+depotOptions+'</select></div>' +
     '<div class="full"><label>Compte *</label><input class="ldCompteText" style="width:100%" placeholder="Tapez 7111, 612, Ventes, Achats..." autocomplete="off" oninput="searchCompteDoc(this)"><input type="hidden" class="ldCompte"><div class="compteResults"></div></div>' +
     '<div class="full"><label><input type="checkbox" class="ldTvaException" style="min-width:0;width:auto" onchange="toggleTvaException(this)"> Exception TVA pour cette ligne</label></div>' +
@@ -2975,6 +2980,7 @@ function renderDocuments(){
     '<div id="offlineQueueBox"></div><div id="documentsList"></div></div>' +
     '<div id="docFormBox" class="hidden"><button class="btn2 noprint" onclick="closeDocumentForm()">← Retour à la liste</button>' +
     '<h3 id="docFormTitle">Nouvelle facture</h3>' +
+    modeleSelectorHtml('document') +
     (tiers.length ? '' : '<div class="warn">Aucun tiers pour le moment. Créez d\'abord le client ou le fournisseur.<br><button class="btn" style="margin-top:8px" onclick="goNouveauTiers()">+ Créer un tiers</button></div>') +
     '<div class="grid2">' +
     '<div><label>Exercice</label><select id="dExercice" style="width:100%">'+
@@ -4434,6 +4440,7 @@ function addLigneSaisie(){
   calcSaisie();
 }
 function calcSaisie(){
+  appliquerFormulesSaisie();
   let td=0, tc=0;
   document.querySelectorAll('.lsDebit').forEach(i=>td+=num(i.value));
   document.querySelectorAll('.lsCredit').forEach(i=>tc+=num(i.value));
@@ -4458,6 +4465,7 @@ function renderSaisie(){
   const typesCompte = distinct('compta_comptes','type');
   $('tab-saisie').innerHTML =
     '<h2>Saisie d\'écriture</h2><div id="saisieMsg"></div>' +
+    modeleSelectorHtml('ecriture') +
     '<div class="grid2">' +
     '<div><label>Exercice</label><select id="sExercice" style="width:100%">'+
       ex.map(e=>'<option value="'+esc(e.id)+'"'+(exObj&&String(e.id)===String(exObj.id)?' selected':'')+'>'+esc(e.annee)+'</option>').join('')+'</select></div>' +
@@ -4616,6 +4624,494 @@ async function deleteEcriture(id){
     msg('appMsg','Écriture supprimée.','ok');
   }catch(e){ msg('appMsg',e.message,'err'); }
 }
+
+/* ===== Modèles de saisie : Documents + Écritures (table compta_modeles) ===== */
+let MODELE_EDIT_ID = null;
+function modelesTableOk(){ return !ERRORS['compta_modeles']; }
+function modelesListe(categorie, includeInactive){
+  return rows('compta_modeles')
+    .filter(m=>m.categorie===categorie && (includeInactive || m.actif!==false))
+    .slice().sort((a,b)=>num(a.ordre)-num(b.ordre) || String(a.nom).localeCompare(String(b.nom)));
+}
+function modeleLignes(m){ return Array.isArray(m && m.lignes) ? m.lignes : []; }
+function modeleOptionsHtml(categorie){
+  const list=modelesListe(categorie,false);
+  return '<option value="">— Choisir un modèle —</option>' +
+    list.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.nom)+'</option>').join('');
+}
+function modeleSelectorHtml(categorie){
+  if(!modelesTableOk()){
+    return '<div class="warn noprint"><b>Modèles non activés.</b> Exécutez une seule fois le fichier <b>sql_modeles_saisie.sql</b> dans Supabase &gt; SQL Editor, puis cliquez Actualiser.<div class="small">'+esc(ERRORS['compta_modeles'] || '')+'</div></div>';
+  }
+  const isDoc=categorie==='document';
+  const selId=isDoc ? 'dModele' : 'sModele';
+  const applyFn=isDoc ? 'appliquerModeleDocument()' : 'appliquerModeleEcriture()';
+  const saveFn=isDoc ? 'saveModeleDocument()' : 'saveModeleEcriture()';
+  return '<div class="noprint" style="background:#eef4fa;border:1px solid #dbeafe;border-radius:10px;padding:10px;margin:10px 0">' +
+    '<label><b>Modèle '+(isDoc?'document':'écriture')+'</b></label>' +
+    '<div class="row" style="margin:4px 0 0">' +
+    '<select id="'+selId+'" style="flex:1;min-width:180px">'+modeleOptionsHtml(categorie)+'</select>' +
+    (isDoc ? '' : '<select id="sModeleTresorerie" style="min-width:130px"><option value="banque">Banque</option><option value="caisse">Caisse</option></select>') +
+    '<button class="btn" onclick="'+applyFn+'">Appliquer</button>' +
+    '<button class="btn2" onclick="'+saveFn+'">Enregistrer comme modèle</button>' +
+    '</div><div class="small">' +
+    (isDoc
+      ? 'Le modèle remplit tiers, lignes, comptes et TVA. Il reste date, numéro et montants HT.'
+      : 'Le modèle remplit journal, libellé et lignes. Banque/Caisse remplace le compte de trésorerie.') +
+    '</div></div>';
+}
+function refreshModeleSelectors(){
+  const d=$('dModele'), s=$('sModele');
+  if(d){ const v=d.value; d.innerHTML=modeleOptionsHtml('document'); d.value=v; }
+  if(s){ const v=s.value; s.innerHTML=modeleOptionsHtml('ecriture'); s.value=v; }
+  renderModeles();
+}
+function upsertModeleLocal(row){
+  if(!row || !row.id) return;
+  const list=rows('compta_modeles').slice();
+  const i=list.findIndex(m=>String(m.id)===String(row.id));
+  if(i>=0) list[i]=row; else list.push(row);
+  DATA['compta_modeles']=list;
+}
+function compteParCodeModele(code){
+  const c=String(code || '').trim();
+  if(!c) return null;
+  const comptes=rows('compta_comptes').filter(x=>x.actif!==false);
+  let found=comptes.find(x=>String(x.code)===c);
+  if(found) return found;
+  found=comptes.filter(x=>String(x.code).startsWith(c))
+    .sort((a,b)=>String(a.code).localeCompare(String(b.code)))[0];
+  if(found) return found;
+  return comptes.filter(x=>String(x.code).length>=4 && c.startsWith(String(x.code)))
+    .sort((a,b)=>String(b.code).length-String(a.code).length)[0] || null;
+}
+function tiersParNomModele(nom, typeDoc){
+  const q=journalNorm(nom);
+  if(!q) return null;
+  const list=rows('compta_tiers').filter(t=>!typeDoc || tiersCompatibleDocument(t,typeDoc));
+  return list.find(t=>journalNorm(t.nom)===q)
+      || list.find(t=>journalNorm(t.nom).startsWith(q))
+      || list.find(t=>journalNorm(t.nom).includes(q)) || null;
+}
+function appliquerModeleDocument(idOpt){
+  const id=idOpt || ($('dModele') ? $('dModele').value : '');
+  if(!id){ msg('docMsg','Choisissez d\'abord un modèle document.','warn'); return; }
+  const m=byId('compta_modeles',id);
+  if(!m){ msg('docMsg','Modèle introuvable, actualisez la page.','err'); return; }
+  const dejaRempli=[...document.querySelectorAll('.ligneDoc')].some(el=>
+    el.querySelector('.ldDesignation').value.trim() || num(el.querySelector('.ldPrix').value)>0 || resolveProduitDoc(el));
+  if(DOCUMENT_EDIT_ID && !confirm('Appliquer le modèle « '+m.nom+' » sur cette facture en modification ? Les lignes actuelles seront remplacées.')) return;
+  if(!DOCUMENT_EDIT_ID && DOC_FORM_DIRTY && dejaRempli &&
+     !confirm('Appliquer le modèle « '+m.nom+' » ? Les lignes déjà saisies seront remplacées.')) return;
+  if($('dType') && m.type_document){ $('dType').value=m.type_document; updateNumeroDocumentFields(); }
+  updateTiersDocumentOptions();
+  let tiers=m.tiers_id ? byId('compta_tiers',m.tiers_id) : null;
+  if(!tiers) tiers=tiersParNomModele(m.tiers_nom || m.nom, $('dType').value);
+  if(tiers){
+    ensureSelectOption($('dTiers'),tiers.id,tiers.nom);
+    $('dTiers').value=tiers.id;
+  }
+  if($('dTvaPrincipal') && m.tva_principale!==null && m.tva_principale!==undefined && m.tva_principale!==''){
+    $('dTvaPrincipal').value=m.tva_principale;
+  }
+  if($('dTimbre')) $('dTimbre').checked=!!m.appliquer_droit_timbre;
+  $('lignesDoc').innerHTML='';
+  const manquants=[];
+  const lignes=modeleLignes(m);
+  (lignes.length ? lignes : [{}]).forEach(l=>{
+    addLigneDoc();
+    const boxes=document.querySelectorAll('.ligneDoc');
+    const box=boxes[boxes.length-1];
+    const typeSel=box.querySelector('.ldType');
+    typeSel.value=['produit','service','charge','immobilisation','autre'].includes(l.type_ligne) ? l.type_ligne : 'charge';
+    changeTypeLigneDoc(typeSel);
+    if(l.produit_id && byId('compta_produits',l.produit_id)){
+      box.querySelector('.ldProduit').value=l.produit_id;
+      box.querySelector('.ldProduitText').value=produitLabel(l.produit_id);
+    }
+    box.querySelector('.ldRef').value=l.reference || '';
+    box.querySelector('.ldDesignation').value=l.designation || '';
+    if(l.depot_id) box.querySelector('.ldDepot').value=l.depot_id;
+    const compte=l.compte_id ? byId('compta_comptes',l.compte_id) : compteParCodeModele(l.compte_code);
+    if(compte){
+      box.querySelector('.ldCompte').value=compte.id;
+      box.querySelector('.ldCompteText').value=compteLabel(compte.id);
+    }else if(l.compte_code){
+      box.querySelector('.ldCompteText').value=l.compte_code;
+      manquants.push(l.compte_code);
+    }
+    box.querySelector('.ldQte').value=(l.quantite===null || l.quantite===undefined || l.quantite==='') ? 1 : l.quantite;
+    box.querySelector('.ldPrix').value=(l.prix_unitaire_ht===null || l.prix_unitaire_ht===undefined) ? '' : l.prix_unitaire_ht;
+    const principal=$('dTvaPrincipal') ? num($('dTvaPrincipal').value) : 20;
+    const tauxVide=(l.taux_tva===null || l.taux_tva===undefined || l.taux_tva==='');
+    box.querySelector('.ldTva').value=tauxVide ? '' : l.taux_tva;
+    const isException=tauxVide || num(l.taux_tva)!==principal;
+    const chk=box.querySelector('.ldTvaException');
+    if(chk) chk.checked=isException;
+    const wrap=box.querySelector('.ldTvaWrap');
+    if(wrap) wrap.classList.toggle('hidden', !isException);
+    const titre=box.querySelector('.ldTitre');
+    if(titre) titre.textContent=(l.designation || '') + (tauxVide ? ' • TVA à renseigner' : ' • TVA '+fmt(num(l.taux_tva))+'%');
+  });
+  DOC_FORM_DIRTY=true;
+  calcDocument();
+  msg('docMsg','Modèle appliqué : '+m.nom+(tiers ? ' • '+tiers.nom : ' • choisissez le tiers')+
+      (manquants.length ? ' • Compte(s) à choisir : '+manquants.join(', ') : '')+
+      '. Entrez date, numéro et montants HT.', manquants.length ? 'warn' : 'ok');
+  const premierPrix=[...document.querySelectorAll('.ldPrix')].find(i=>!num(i.value));
+  if(premierPrix) premierPrix.focus();
+}
+function collectModeleDocument(){
+  const lignes=[];
+  document.querySelectorAll('.ligneDoc').forEach(el=>{
+    const designation=el.querySelector('.ldDesignation').value.trim();
+    const compteId=resolveCompteDoc(el);
+    const produitId=resolveProduitDoc(el);
+    if(!designation && !compteId && !produitId) return;
+    lignes.push({
+      type_ligne:el.querySelector('.ldType').value || 'autre',
+      produit_id:produitId || null,
+      reference:el.querySelector('.ldRef').value.trim() || null,
+      designation:designation,
+      depot_id:el.querySelector('.ldDepot').value || null,
+      compte_id:compteId || null,
+      compte_code:compteId ? compteCodeOf(compteId) : (el.querySelector('.ldCompteText').value.trim().split('—')[0].trim() || null),
+      quantite:num(el.querySelector('.ldQte').value) || 1,
+      prix_unitaire_ht:num(el.querySelector('.ldPrix').value) || null,
+      taux_tva:el.querySelector('.ldTva').value==='' ? null : num(el.querySelector('.ldTva').value)
+    });
+  });
+  const tiers=$('dTiers').value ? byId('compta_tiers',$('dTiers').value) : null;
+  return {
+    categorie:'document',
+    type_document:$('dType').value,
+    journal_code:null,
+    tiers_id:tiers ? tiers.id : null,
+    tiers_nom:tiers ? tiers.nom : null,
+    libelle:null,
+    tva_principale:$('dTvaPrincipal').value==='' ? null : num($('dTvaPrincipal').value),
+    appliquer_droit_timbre:!!($('dTimbre') && $('dTimbre').checked),
+    lignes:lignes, actif:true
+  };
+}
+async function saveModeleDocument(){
+  if(!requireOnline('Enregistrer un modèle')) return;
+  if(!modelesTableOk()){ msg('docMsg','Exécutez d\'abord sql_modeles_saisie.sql dans Supabase, puis Actualiser.','err'); return; }
+  const payload=collectModeleDocument();
+  if(!payload.lignes.length){ msg('docMsg','Remplissez au moins une ligne avant d\'enregistrer le modèle.','warn'); return; }
+  const edit=MODELE_EDIT_ID ? byId('compta_modeles',MODELE_EDIT_ID) : null;
+  const defaut=(edit && edit.categorie==='document') ? edit.nom : (payload.tiers_nom || 'Nouveau modèle document');
+  const nom=(prompt('Nom du modèle document :', defaut) || '').trim();
+  if(!nom) return;
+  if(!confirm('Garder aussi les quantités et prix HT dans le modèle ?\nOK = prix gardés • Annuler = prix vides à saisir chaque fois')) {
+    payload.lignes=payload.lignes.map(l=>Object.assign({},l,{quantite:1,prix_unitaire_ht:null}));
+  }
+  payload.nom=nom;
+  await enregistrerModele(payload,'docMsg');
+}
+function compteTresorerieModele(kind){
+  const prefix=kind==='caisse' ? '5161' : '5141';
+  const fins=rows('compta_comptes_financiers')
+    .filter(c=>c.actif!==false && c.compte_id && compteFinPrefix(c)===prefix)
+    .sort((a,b)=>String(a.nom).localeCompare(String(b.nom)));
+  if(fins.length) return byId('compta_comptes',fins[0].compte_id);
+  return rows('compta_comptes')
+    .filter(c=>String(c.code).startsWith(prefix) && !String(c.code).endsWith('0000'))
+    .sort((a,b)=>String(a.code).localeCompare(String(b.code)))[0] || null;
+}
+function journalParCodeModele(code){
+  const q=String(code || '').trim().toLowerCase();
+  if(!q) return null;
+  return rows('compta_journaux').find(j=>String(j.code).toLowerCase()===q) || null;
+}
+function appliquerFormulesSaisie(){
+  const boxes=[...document.querySelectorAll('.ligneSaisie')];
+  if(!boxes.length) return;
+  boxes.forEach(box=>{
+    if(box.dataset.mode!=='pourcentage') return;
+    const base=boxes[num(box.dataset.base)-1];
+    if(!base) return;
+    const baseMontant=Math.max(num(base.querySelector('.lsDebit').value), num(base.querySelector('.lsCredit').value));
+    const montant=Math.round(baseMontant*num(box.dataset.taux))/100;
+    if(box.dataset.sens==='credit'){ box.querySelector('.lsCredit').value=montant || ''; box.querySelector('.lsDebit').value=''; }
+    else { box.querySelector('.lsDebit').value=montant || ''; box.querySelector('.lsCredit').value=''; }
+  });
+  boxes.forEach(box=>{
+    if(box.dataset.mode!=='equilibre') return;
+    let td=0, tc=0;
+    boxes.forEach(b=>{
+      if(b===box) return;
+      td+=num(b.querySelector('.lsDebit').value);
+      tc+=num(b.querySelector('.lsCredit').value);
+    });
+    if(box.dataset.sens==='debit'){
+      const v=Math.round((tc-td)*100)/100;
+      box.querySelector('.lsDebit').value=v>0 ? v : '';
+      box.querySelector('.lsCredit').value='';
+    }else{
+      const v=Math.round((td-tc)*100)/100;
+      box.querySelector('.lsCredit').value=v>0 ? v : '';
+      box.querySelector('.lsDebit').value='';
+    }
+  });
+}
+function appliquerModeleEcriture(idOpt){
+  const id=idOpt || ($('sModele') ? $('sModele').value : '');
+  if(!id){ msg('saisieMsg','Choisissez d\'abord un modèle écriture.','warn'); return; }
+  const m=byId('compta_modeles',id);
+  if(!m){ msg('saisieMsg','Modèle introuvable, actualisez la page.','err'); return; }
+  const dejaRempli=$('sLibelle').value.trim() || [...document.querySelectorAll('.ligneSaisie')].some(el=>
+    el.querySelector('.lsCompteText').value.trim() || num(el.querySelector('.lsDebit').value)>0 || num(el.querySelector('.lsCredit').value)>0);
+  if(dejaRempli && !confirm('Appliquer le modèle « '+m.nom+' » ? Les lignes déjà saisies seront remplacées.')) return;
+  const kind=$('sModeleTresorerie') ? $('sModeleTresorerie').value : 'banque';
+  let journal=journalParCodeModele(m.journal_code);
+  if(journal && (journalKind(journal)==='banques' || journalKind(journal)==='caisse')){
+    const voulu=rows('compta_journaux').find(j=>journalKind(j)===(kind==='caisse' ? 'caisse' : 'banques'));
+    if(voulu) journal=voulu;
+  }
+  if(journal) $('sJournal').value=journal.id;
+  if(m.libelle) $('sLibelle').value=m.libelle;
+  $('lignesSaisie').innerHTML='';
+  const manquants=[];
+  const lignes=modeleLignes(m);
+  (lignes.length ? lignes : [{},{}]).forEach(l=>{
+    addLigneSaisie();
+    const boxes=document.querySelectorAll('.ligneSaisie');
+    const box=boxes[boxes.length-1];
+    const code=String(l.compte_code || '');
+    const estTresorerie=!!l.tresorerie || code.startsWith('514') || code.startsWith('516');
+    const compte=estTresorerie ? compteTresorerieModele(kind)
+      : (l.compte_id ? byId('compta_comptes',l.compte_id) : compteParCodeModele(code));
+    if(compte){
+      box.querySelector('.lsCompte').value=compte.id;
+      box.querySelector('.lsCompteText').value=compteLabel(compte.id);
+    }else if(code){
+      box.querySelector('.lsCompteText').value=code;
+      manquants.push(code);
+    }
+    let tiers=l.tiers_id ? byId('compta_tiers',l.tiers_id) : tiersParNomModele(l.tiers_nom,'');
+    if(tiers) box.querySelector('.lsTiers').value=tiers.id;
+    box.querySelector('.lsLibelle').value=l.libelle || m.libelle || '';
+    const sens=l.sens==='credit' ? 'credit' : 'debit';
+    const mode=l.mode_montant || 'saisie';
+    box.dataset.mode=mode;
+    box.dataset.sens=sens;
+    box.dataset.base=l.base_ligne || '';
+    box.dataset.taux=(l.taux===null || l.taux===undefined) ? '' : l.taux;
+    box.dataset.tresorerie=estTresorerie ? kind : '';
+    const montant=(l.montant===null || l.montant===undefined) ? '' : l.montant;
+    if(sens==='credit'){ box.querySelector('.lsCredit').value=montant; box.querySelector('.lsDebit').value=''; }
+    else { box.querySelector('.lsDebit').value=montant; box.querySelector('.lsCredit').value=''; }
+    if(mode==='pourcentage' || mode==='equilibre'){
+      const inp=box.querySelector(sens==='credit' ? '.lsCredit' : '.lsDebit');
+      inp.readOnly=true;
+      inp.style.background='#eef4fa';
+      inp.title=mode==='pourcentage' ? ('Automatique : '+l.taux+'% de la ligne '+l.base_ligne) : 'Automatique : équilibre de l\'écriture';
+    }
+  });
+  calcSaisie();
+  msg('saisieMsg','Modèle appliqué : '+m.nom+' • '+(kind==='caisse'?'Caisse':'Banque')+
+      (manquants.length ? ' • Compte(s) à choisir : '+manquants.join(', ') : '')+
+      '. Entrez date, référence et montants.', manquants.length ? 'warn' : 'ok');
+  const premier=[...document.querySelectorAll('.ligneSaisie')].map(b=>b.querySelector('.lsDebit,.lsCredit'))
+    .find(i=>i && !i.readOnly && !num(i.value));
+  if(premier) premier.focus();
+}
+function collectModeleEcriture(){
+  const lignes=[];
+  document.querySelectorAll('.ligneSaisie').forEach(el=>{
+    const compteId=resolveCompte(el);
+    const debit=num(el.querySelector('.lsDebit').value);
+    const credit=num(el.querySelector('.lsCredit').value);
+    if(!compteId && !el.querySelector('.lsCompteText').value.trim()) return;
+    const sens=el.dataset.sens || (credit>0 ? 'credit' : 'debit');
+    const tiersId=el.querySelector('.lsTiers').value || null;
+    lignes.push({
+      compte_id:compteId || null,
+      compte_code:compteId ? compteCodeOf(compteId) : (el.querySelector('.lsCompteText').value.trim().split('—')[0].trim() || null),
+      tiers_id:tiersId,
+      tiers_nom:tiersId ? tiersLabel(tiersId) : null,
+      libelle:el.querySelector('.lsLibelle').value.trim() || $('sLibelle').value.trim(),
+      sens:sens,
+      mode_montant:el.dataset.mode || 'saisie',
+      base_ligne:el.dataset.base ? num(el.dataset.base) : null,
+      taux:el.dataset.taux ? num(el.dataset.taux) : null,
+      tresorerie:el.dataset.tresorerie || null,
+      montant:(sens==='credit' ? credit : debit) || null
+    });
+  });
+  const journal=byId('compta_journaux',$('sJournal').value);
+  return {
+    categorie:'ecriture',
+    type_document:null,
+    journal_code:journal ? journal.code : null,
+    tiers_id:null, tiers_nom:null,
+    libelle:$('sLibelle').value.trim() || null,
+    tva_principale:null, appliquer_droit_timbre:false,
+    lignes:lignes, actif:true
+  };
+}
+async function saveModeleEcriture(){
+  if(!requireOnline('Enregistrer un modèle')) return;
+  if(!modelesTableOk()){ msg('saisieMsg','Exécutez d\'abord sql_modeles_saisie.sql dans Supabase, puis Actualiser.','err'); return; }
+  const payload=collectModeleEcriture();
+  if(payload.lignes.length<2){ msg('saisieMsg','Il faut au moins deux lignes pour enregistrer le modèle.','warn'); return; }
+  const edit=MODELE_EDIT_ID ? byId('compta_modeles',MODELE_EDIT_ID) : null;
+  const defaut=(edit && edit.categorie==='ecriture') ? edit.nom : (payload.libelle || 'Nouveau modèle écriture');
+  const nom=(prompt('Nom du modèle écriture :', defaut) || '').trim();
+  if(!nom) return;
+  if(!confirm('Garder les montants fixes dans le modèle ?\nOK = montants gardés • Annuler = montants vides, formules % et équilibre gardées')) {
+    payload.lignes=payload.lignes.map(l=>{
+      const x=Object.assign({},l);
+      if(x.mode_montant==='pourcentage' || x.mode_montant==='equilibre') x.montant=null;
+      else { x.mode_montant='saisie'; x.montant=null; }
+      return x;
+    });
+  }else{
+    payload.lignes=payload.lignes.map(l=>{
+      const x=Object.assign({},l);
+      if(x.mode_montant!=='pourcentage' && x.mode_montant!=='equilibre') x.mode_montant='fixe';
+      return x;
+    });
+  }
+  payload.nom=nom;
+  await enregistrerModele(payload,'saisieMsg');
+}
+async function enregistrerModele(payload, msgId){
+  try{
+    const edit=MODELE_EDIT_ID ? byId('compta_modeles',MODELE_EDIT_ID) : null;
+    let target=(edit && edit.categorie===payload.categorie) ? edit : null;
+    if(!target){
+      const existant=modelesListe(payload.categorie,true)
+        .find(m=>journalNorm(m.nom)===journalNorm(payload.nom));
+      if(existant){
+        if(!confirm('Un modèle « '+existant.nom+' » existe déjà. Le remplacer ?')) return;
+        target=existant;
+      }
+    }
+    let res;
+    if(target){
+      res=await apiWrite('PATCH','compta_modeles',payload,'id=eq.'+encodeURIComponent(target.id));
+    }else{
+      payload.ordre=modelesListe(payload.categorie,true).length*10+10;
+      res=await apiWrite('POST','compta_modeles',payload);
+    }
+    const row=Array.isArray(res) ? res[0] : res;
+    upsertModeleLocal(row || Object.assign({},target || {},payload));
+    MODELE_EDIT_ID=null;
+    refreshModeleSelectors();
+    const sel=$(payload.categorie==='document' ? 'dModele' : 'sModele');
+    if(sel && row && row.id) sel.value=row.id;
+    msg(msgId,'Modèle enregistré : '+payload.nom+' ('+payload.lignes.length+' ligne(s)). Il est synchronisé dans Supabase.','ok');
+  }catch(e){ msg(msgId,'Modèle non enregistré : '+e.message,'err'); }
+}
+function modeleResumeLignes(m){
+  return modeleLignes(m).map(l=>{
+    if(m.categorie==='document'){
+      return (l.designation || '')+' • '+(l.compte_code || '')+
+        (l.taux_tva===null || l.taux_tva===undefined ? ' • TVA ?' : ' • TVA '+l.taux_tva+'%');
+    }
+    return (l.compte_code || '')+' '+(l.libelle || '')+' • '+(l.sens==='credit'?'Crédit':'Débit')+
+      (l.mode_montant==='pourcentage' ? ' • '+l.taux+'% ligne '+l.base_ligne : '')+
+      (l.mode_montant==='equilibre' ? ' • équilibre' : '');
+  }).join('<br>');
+}
+function renderModeles(){
+  const box=$('tab-modeles');
+  if(!box) return;
+  if(!modelesTableOk()){
+    box.innerHTML='<h2>Modèles de saisie</h2><div class="warn"><b>Table compta_modeles absente.</b> Exécutez une seule fois <b>sql_modeles_saisie.sql</b> dans Supabase &gt; SQL Editor, puis cliquez Actualiser.<div class="small">'+esc(ERRORS['compta_modeles'] || '')+'</div></div>';
+    return;
+  }
+  const groupe=(categorie,titre,aide)=>{
+    const list=modelesListe(categorie,true);
+    return '<h3>'+titre+' ('+list.length+')</h3><p class="small">'+aide+'</p>' +
+      (list.length ? list.map(m=>
+        '<div class="card" style="background:#f8fafc;margin:0 0 10px;padding:10px">' +
+        '<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>'+esc(m.nom)+'</b>' +
+        '<span class="badge">'+esc(categorie==='document' ? docTypeLabel(m.type_document) : ('Journal '+(m.journal_code || '')))+'</span>' +
+        (m.actif===false ? '<span class="badge badgeInactif">Inactif</span>' : '')+'</div>' +
+        '<div class="small" style="margin:6px 0">'+modeleResumeLignes(m)+'</div>' +
+        '<div class="row noprint" style="margin:0">' +
+        '<button class="btn" onclick="utiliserModele(\''+esc(m.id)+'\')">Utiliser</button>' +
+        '<button class="btn2" onclick="modifierModele(\''+esc(m.id)+'\')">Modifier</button>' +
+        '<button class="btn2" onclick="dupliquerModele(\''+esc(m.id)+'\')">Dupliquer</button>' +
+        '<button class="btn2" onclick="toggleModeleActif(\''+esc(m.id)+'\')">'+(m.actif===false?'Activer':'Désactiver')+'</button>' +
+        '<button class="btnR" onclick="deleteModele(\''+esc(m.id)+'\')">Supprimer</button>' +
+        '</div></div>').join('')
+      : '<p class="muted">Aucun modèle. Créez-en un depuis '+(categorie==='document'?'une facture':'une écriture')+' avec « Enregistrer comme modèle ».</p>');
+  };
+  box.innerHTML='<h2>Modèles de saisie</h2><div id="modelesMsg"></div>' +
+    '<p class="small">Un modèle se crée une seule fois, puis il remplit la facture ou l\'écriture. Une facture avec TVA déductible passe toujours par un <b>modèle document</b>, jamais par un modèle écriture.</p>' +
+    groupe('document','Modèles Documents','Factures achat/vente : tiers, lignes, comptes et taux TVA.') +
+    groupe('ecriture','Modèles Écritures','Opérations sans facture : journal, libellé, lignes débit/crédit, formules % et équilibre.');
+}
+function utiliserModele(id){
+  const m=byId('compta_modeles',id);
+  if(!m) return;
+  if(m.categorie==='document'){
+    showTab('documents',document.querySelector('nav button[data-tab="documents"]'));
+    openNouvelleFacture();
+    if($('dModele')) $('dModele').value=m.id;
+    appliquerModeleDocument(m.id);
+  }else{
+    showTab('saisie',document.querySelector('nav button[data-tab="saisie"]'));
+    if($('sModele')) $('sModele').value=m.id;
+    appliquerModeleEcriture(m.id);
+  }
+}
+function modifierModele(id){
+  const m=byId('compta_modeles',id);
+  if(!m) return;
+  MODELE_EDIT_ID=m.id;
+  utiliserModele(id);
+  const msgId=m.categorie==='document' ? 'docMsg' : 'saisieMsg';
+  msg(msgId,'Modification du modèle « '+m.nom+' » : changez les lignes, puis cliquez « Enregistrer comme modèle » pour mettre à jour.','warn');
+}
+async function dupliquerModele(id){
+  if(!requireOnline('Dupliquer un modèle')) return;
+  const m=byId('compta_modeles',id);
+  if(!m) return;
+  const nom=(prompt('Nom de la copie :', m.nom+' (copie)') || '').trim();
+  if(!nom) return;
+  try{
+    const payload={
+      nom:nom, categorie:m.categorie, type_document:m.type_document || null,
+      journal_code:m.journal_code || null, tiers_id:m.tiers_id || null, tiers_nom:m.tiers_nom || null,
+      libelle:m.libelle || null, tva_principale:(m.tva_principale===undefined?null:m.tva_principale),
+      appliquer_droit_timbre:!!m.appliquer_droit_timbre, lignes:modeleLignes(m),
+      actif:true, ordre:num(m.ordre)+1
+    };
+    const res=await apiWrite('POST','compta_modeles',payload);
+    upsertModeleLocal(Array.isArray(res)?res[0]:res);
+    refreshModeleSelectors();
+    msg('modelesMsg','Modèle dupliqué : '+nom,'ok');
+  }catch(e){ msg('modelesMsg',e.message,'err'); }
+}
+async function toggleModeleActif(id){
+  if(!requireOnline('Modifier un modèle')) return;
+  const m=byId('compta_modeles',id);
+  if(!m) return;
+  try{
+    const res=await apiWrite('PATCH','compta_modeles',{actif:m.actif===false},'id=eq.'+encodeURIComponent(id));
+    upsertModeleLocal((Array.isArray(res)?res[0]:res) || Object.assign({},m,{actif:m.actif===false}));
+    refreshModeleSelectors();
+    msg('modelesMsg','Modèle « '+m.nom+' » '+(m.actif===false?'activé.':'désactivé.'),'ok');
+  }catch(e){ msg('modelesMsg',e.message,'err'); }
+}
+async function deleteModele(id){
+  if(!requireOnline('Supprimer un modèle')) return;
+  const m=byId('compta_modeles',id);
+  if(!m || !confirm('Supprimer définitivement le modèle « '+m.nom+' » ?')) return;
+  try{
+    await apiWrite('DELETE','compta_modeles',null,'id=eq.'+encodeURIComponent(id));
+    DATA['compta_modeles']=rows('compta_modeles').filter(x=>String(x.id)!==String(id));
+    if(String(MODELE_EDIT_ID)===String(id)) MODELE_EDIT_ID=null;
+    refreshModeleSelectors();
+    msg('modelesMsg','Modèle supprimé : '+m.nom,'ok');
+  }catch(e){ msg('modelesMsg',e.message,'err'); }
+}
+
 /* ===== Comptes tiers individuels : client 3421xxxx, fournisseur 4411xxxx ===== */
 function compteCodeOf(id){
   const c = id ? byId('compta_comptes', id) : null;
