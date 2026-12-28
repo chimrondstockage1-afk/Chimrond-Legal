@@ -99,7 +99,7 @@ tr.declAlerte td{background:#fef2f2}
 <header>
   <div>
     <h1>CHIMROND SARL — Comptabilité</h1>
-    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-28 • Modèles de saisie • Produits unifiés • Documents compact • Arrondi HT/TVA • Régime encaissement</span></p>
+    <p>Officiel • Journal • Grand Livre • Balance • Déclarations<br><span style="font-weight:bold">Version 2026-12-28 • Ajout modèles • Produits unifiés • Documents compact • Arrondi HT/TVA • Régime encaissement</span></p>
   </div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <a class="btn2 noprint" href="https://chimrond.vercel.app/index.html" style="text-decoration:none;color:#111;padding:9px 14px;border-radius:8px;font-weight:700;display:inline-block">🏠 Retour à l’accueil</a>
@@ -5025,7 +5025,10 @@ function renderModeles(){
   }
   const groupe=(categorie,titre,aide)=>{
     const list=modelesListe(categorie,true);
-    return '<h3>'+titre+' ('+list.length+')</h3><p class="small">'+aide+'</p>' +
+    return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:16px">' +
+      '<h3 style="margin:0">'+titre+' ('+list.length+')</h3>' +
+      '<button class="btnG noprint" onclick="nouveauModele(\''+categorie+'\')">+ Ajouter modèle '+(categorie==='document'?'document':'écriture')+'</button></div>' +
+      '<p class="small">'+aide+'</p>' +
       (list.length ? list.map(m=>
         '<div class="card" style="background:#f8fafc;margin:0 0 10px;padding:10px">' +
         '<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>'+esc(m.nom)+'</b>' +
@@ -5039,13 +5042,384 @@ function renderModeles(){
         '<button class="btn2" onclick="toggleModeleActif(\''+esc(m.id)+'\')">'+(m.actif===false?'Activer':'Désactiver')+'</button>' +
         '<button class="btnR" onclick="deleteModele(\''+esc(m.id)+'\')">Supprimer</button>' +
         '</div></div>').join('')
-      : '<p class="muted">Aucun modèle. Créez-en un depuis '+(categorie==='document'?'une facture':'une écriture')+' avec « Enregistrer comme modèle ».</p>');
+      : '<p class="muted">Aucun modèle pour le moment. Cliquez « + Ajouter modèle » ci-dessus.</p>');
   };
+  const listHtml=groupe('document','Modèles Documents','Factures achat/vente : tiers, lignes, comptes et taux TVA.') +
+    groupe('ecriture','Modèles Écritures','Opérations sans facture : journal, libellé, lignes débit/crédit, formules % et équilibre.');
+  if(MODELE_FORM_OPEN && $('modeleEditorBox') && $('modelesList')){
+    $('modelesList').innerHTML=listHtml;
+    return;
+  }
   box.innerHTML='<h2>Modèles de saisie</h2><div id="modelesMsg"></div>' +
     '<p class="small">Un modèle se crée une seule fois, puis il remplit la facture ou l\'écriture. Une facture avec TVA déductible passe toujours par un <b>modèle document</b>, jamais par un modèle écriture.</p>' +
-    groupe('document','Modèles Documents','Factures achat/vente : tiers, lignes, comptes et taux TVA.') +
-    groupe('ecriture','Modèles Écritures','Opérations sans facture : journal, libellé, lignes débit/crédit, formules % et équilibre.');
+    '<div class="row noprint" style="margin:10px 0">' +
+    '<button class="btnG" onclick="nouveauModele(\'document\')">+ Nouveau modèle document</button>' +
+    '<button class="btn" onclick="nouveauModele(\'ecriture\')">+ Nouveau modèle écriture</button>' +
+    '</div>' +
+    '<div id="modeleEditorBox"></div>' +
+    '<div id="modelesList">'+listHtml+'</div>';
 }
+
+/* ===== Ajout / modification d'un modèle depuis la page Modèles ===== */
+let MODELE_FORM_OPEN=false, MODELE_FORM_CATEGORIE='document', MODELE_FORM_ID=null;
+function nouveauModele(categorie){ ouvrirEditeurModele(categorie,null); }
+function ouvrirEditeurModele(categorie,id){
+  if(MODELE_FORM_OPEN && $('mfNom') && $('mfNom').value.trim() &&
+     String(MODELE_FORM_ID || '')!==String(id || '') &&
+     !confirm('Un formulaire modèle est déjà ouvert. Le remplacer ? Les changements non enregistrés seront perdus.')) return;
+  MODELE_FORM_OPEN=true;
+  MODELE_FORM_CATEGORIE=categorie;
+  MODELE_FORM_ID=id || null;
+  if(!$('modeleEditorBox')) renderModeles();
+  renderModeleEditor();
+  const box=$('modeleEditorBox');
+  if(box) box.scrollIntoView({behavior:'smooth',block:'start'});
+  const nom=$('mfNom'); if(nom) nom.focus();
+}
+function fermerEditeurModele(){
+  MODELE_FORM_OPEN=false; MODELE_FORM_ID=null;
+  if($('modeleEditorBox')) $('modeleEditorBox').innerHTML='';
+}
+function mfTiersOptions(typeDoc,selectedId){
+  const list=rows('compta_tiers')
+    .filter(t=>!typeDoc || tiersCompatibleDocument(t,typeDoc))
+    .slice().sort((a,b)=>String(a.nom).localeCompare(String(b.nom)));
+  return '<option value="">— Aucun tiers imposé —</option>' +
+    list.map(t=>'<option value="'+esc(t.id)+'"'+(String(t.id)===String(selectedId||'')?' selected':'')+'>'+
+      esc(t.nom+(t.type?' ('+t.type+')':''))+'</option>').join('');
+}
+function mfDepotOptions(selectedId){
+  const depots=rows('compta_depots').filter(d=>d.actif!==false)
+    .slice().sort((a,b)=>String(a.code||'').localeCompare(String(b.code||'')));
+  const def=selectedId || (depots.find(d=>String(d.code||'').toUpperCase()==='PRINCIPAL') || depots[0] || {}).id || '';
+  return depots.length
+    ? depots.map(d=>'<option value="'+esc(d.id)+'"'+(String(d.id)===String(def)?' selected':'')+'>'+esc((d.code||'')+' - '+(d.nom||''))+'</option>').join('')
+    : '<option value="">Aucun dépôt</option>';
+}
+function renderModeleEditor(){
+  const box=$('modeleEditorBox');
+  if(!box) return;
+  if(!MODELE_FORM_OPEN){ box.innerHTML=''; return; }
+  const m=MODELE_FORM_ID ? byId('compta_modeles',MODELE_FORM_ID) : null;
+  const isDoc=MODELE_FORM_CATEGORIE==='document';
+  const titre=(m ? 'Modifier le modèle' : 'Nouveau modèle')+' '+(isDoc?'document':'écriture');
+  let head='';
+  if(isDoc){
+    const typeDoc=(m && m.type_document) || 'facture_achat';
+    head='<div class="grid2">' +
+      '<div class="full"><label>Nom du modèle *</label><input id="mfNom" style="width:100%" placeholder="Ex. Orange, Loyer, Honoraires comptable" value="'+esc(m?m.nom:'')+'"></div>' +
+      '<div><label>Type de facture</label><select id="mfType" style="width:100%" onchange="changeTypeModeleForm()">' +
+      '<option value="facture_achat"'+(typeDoc==='facture_achat'?' selected':'')+'>Facture achat</option>' +
+      '<option value="facture_vente"'+(typeDoc==='facture_vente'?' selected':'')+'>Facture vente</option></select></div>' +
+      '<div><label>Tiers</label><select id="mfTiers" style="width:100%">'+mfTiersOptions(typeDoc,m?m.tiers_id:'')+'</select></div>' +
+      '<div><label>TVA principale %</label><input id="mfTvaPrincipal" type="number" step="0.01" min="0" inputmode="decimal" style="width:100%" value="'+esc(m && m.tva_principale!==null && m.tva_principale!==undefined ? m.tva_principale : 20)+'"></div>' +
+      '<div><label>Droit de timbre</label><label style="font-size:14px;color:#111"><input id="mfTimbre" type="checkbox" style="min-width:0;width:auto"'+(m && m.appliquer_droit_timbre?' checked':'')+'> Appliquer 0,25% TTC</label></div>' +
+      '</div>';
+  }else{
+    const journaux=sortedJournaux();
+    const code=(m && m.journal_code) || 'OD';
+    head='<div class="grid2">' +
+      '<div class="full"><label>Nom du modèle *</label><input id="mfNom" style="width:100%" placeholder="Ex. Virement banque vers caisse, Salaires" value="'+esc(m?m.nom:'')+'"></div>' +
+      '<div><label>Journal</label><select id="mfJournal" style="width:100%">' +
+      journaux.map(j=>'<option value="'+esc(j.code)+'"'+(String(j.code)===String(code)?' selected':'')+'>'+esc(journalDisplay(j))+'</option>').join('') +
+      '</select></div>' +
+      '<div><label>Libellé écriture</label><input id="mfLibelle" style="width:100%" placeholder="Ex. Frais et commissions bancaires" value="'+esc(m?(m.libelle||m.nom):'')+'"></div>' +
+      '</div>';
+  }
+  box.innerHTML='<div class="card" style="border:2px solid #0f3b5e;background:#f8fbff;margin:0 0 14px">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">' +
+    '<h3 style="margin:0">'+titre+'</h3>' +
+    '<button class="btn2" onclick="fermerEditeurModele()">Fermer</button></div>' +
+    '<div id="mfMsg"></div>' + head +
+    '<h3>Lignes du modèle</h3><div id="mfLignes"></div>' +
+    '<div class="row noprint"><button class="btn2" onclick="addLigneModeleForm()">+ Ajouter une ligne</button></div>' +
+    '<div class="row noprint" style="margin-top:12px">' +
+    '<button class="btnG" id="btnSaveModeleForm" onclick="saveModeleEditeur(this)">Enregistrer le modèle</button>' +
+    '<button class="btn2" onclick="fermerEditeurModele()">Annuler</button></div>' +
+    '<p class="small">'+(isDoc
+      ? 'Prix HT vide = à saisir à chaque facture. Prix rempli = prix gardé dans le modèle.'
+      : 'Mode Saisie = montant à entrer à chaque fois. Fixe = même montant. Pourcentage = % d\'une autre ligne. Équilibre = calculé automatiquement.')+'</p>' +
+    '</div>';
+  const lignes=m ? modeleLignes(m) : [];
+  if(lignes.length) lignes.forEach(l=>addLigneModeleForm(l));
+  else { addLigneModeleForm(); if(!isDoc) addLigneModeleForm(); }
+}
+function changeTypeModeleForm(){
+  const sel=$('mfTiers');
+  if(sel) sel.innerHTML=mfTiersOptions($('mfType').value,sel.value);
+}
+function renumeroterLignesModele(){
+  document.querySelectorAll('#mfLignes .ligneModele').forEach((el,i)=>{
+    const t=el.querySelector('.lmTitre');
+    if(t) t.textContent='Ligne '+(i+1);
+  });
+}
+function addLigneModeleForm(data){
+  const box=$('mfLignes');
+  if(!box) return;
+  box.insertAdjacentHTML('beforeend',
+    MODELE_FORM_CATEGORIE==='document' ? ligneModeleDocumentHtml() : ligneModeleEcritureHtml());
+  const lignes=box.querySelectorAll('.ligneModele');
+  const el=lignes[lignes.length-1];
+  if(data) remplirLigneModeleForm(el,data);
+  renumeroterLignesModele();
+}
+function ligneModeleDocumentHtml(){
+  const types=[['charge','Charge'],['produit','Produit'],['service','Service'],['immobilisation','Immobilisation'],['autre','Autre']];
+  return '<div class="ligneModele card" style="margin:0 0 8px;background:#fff;padding:10px">' +
+    '<div class="lmTitre" style="font-weight:700;color:#0f3b5e;margin-bottom:6px">Ligne</div><div class="grid2">' +
+    '<div><label>Type de ligne</label><select class="lmType" style="width:100%" onchange="changeTypeLigneModele(this)">' +
+    types.map(o=>'<option value="'+o[0]+'">'+o[1]+'</option>').join('')+'</select></div>' +
+    '<div><label>Désignation *</label><input class="lmDesignation" style="width:100%" placeholder="Ex. Distribution électricité"></div>' +
+    '<div class="full lmProduitWrap hidden"><label>Produit</label><input class="lmProduitText" style="width:100%" placeholder="Tapez la référence ou la désignation..." autocomplete="off" oninput="searchProduitModele(this)" onfocus="searchProduitModele(this,true)"><input type="hidden" class="lmProduit"><div class="produitResults"></div></div>' +
+    '<div><label>Référence</label><input class="lmRef" style="width:100%"></div>' +
+    '<div class="lmDepotWrap hidden"><label>Dépôt</label><select class="lmDepot" style="width:100%">'+mfDepotOptions('')+'</select></div>' +
+    '<div class="full"><label>Compte *</label><input class="lmCompteText" style="width:100%" placeholder="Tapez 6125, 7111, Électricité, Ventes..." autocomplete="off" oninput="searchCompteModele(this)"><input type="hidden" class="lmCompte"><div class="compteResults"></div></div>' +
+    '<div><label>Quantité</label><input class="lmQte" type="number" step="0.001" min="0" inputmode="decimal" value="1" style="width:100%"></div>' +
+    '<div><label>Prix unitaire HT (vide = à saisir)</label><input class="lmPrix" type="number" step="0.0001" min="0" inputmode="decimal" style="width:100%"></div>' +
+    '<div><label>Taux TVA %</label><input class="lmTva" type="number" step="0.01" min="0" inputmode="decimal" style="width:100%" placeholder="Vide si à renseigner"></div>' +
+    '</div><button class="btn2 noprint" style="margin-top:8px" onclick="this.closest(\'.ligneModele\').remove();renumeroterLignesModele()">Retirer la ligne</button></div>';
+}
+function ligneModeleEcritureHtml(){
+  return '<div class="ligneModele card" style="margin:0 0 8px;background:#fff;padding:10px">' +
+    '<div class="lmTitre" style="font-weight:700;color:#0f3b5e;margin-bottom:6px">Ligne</div><div class="grid2">' +
+    '<div class="full"><label>Compte *</label><input class="lmCompteText" style="width:100%" placeholder="Tapez 6147, 3455, 5141, Banque..." autocomplete="off" oninput="searchCompteModele(this)"><input type="hidden" class="lmCompte"><div class="compteResults"></div></div>' +
+    '<div><label>Tiers</label><select class="lmTiers" style="width:100%">'+mfTiersOptions(null,'')+'</select></div>' +
+    '<div><label>Libellé ligne</label><input class="lmLibelle" style="width:100%"></div>' +
+    '<div><label>Sens</label><select class="lmSens" style="width:100%"><option value="debit">Débit</option><option value="credit">Crédit</option></select></div>' +
+    '<div><label>Mode montant</label><select class="lmMode" style="width:100%" onchange="changeModeLigneModele(this)">' +
+    '<option value="saisie">Saisie à chaque fois</option><option value="fixe">Montant fixe</option>' +
+    '<option value="pourcentage">Pourcentage d\'une ligne</option><option value="equilibre">Équilibre automatique</option></select></div>' +
+    '<div class="lmMontantWrap"><label>Montant fixe</label><input class="lmMontant" type="number" step="0.01" min="0" inputmode="decimal" style="width:100%"></div>' +
+    '<div class="lmBaseWrap hidden"><label>Ligne de base</label><input class="lmBase" type="number" step="1" min="1" inputmode="numeric" style="width:100%" placeholder="Ex. 1"></div>' +
+    '<div class="lmTauxWrap hidden"><label>Taux %</label><input class="lmTaux" type="number" step="0.01" min="0" inputmode="decimal" style="width:100%" placeholder="Ex. 10"></div>' +
+    '<div><label>Trésorerie</label><select class="lmTresorerie" style="width:100%">' +
+    '<option value="">Non</option><option value="banque">Banque / Caisse au choix</option></select></div>' +
+    '</div><button class="btn2 noprint" style="margin-top:8px" onclick="this.closest(\'.ligneModele\').remove();renumeroterLignesModele()">Retirer la ligne</button></div>';
+}
+function remplirLigneModeleForm(el,l){
+  const compte=l.compte_id ? byId('compta_comptes',l.compte_id) : compteParCodeModele(l.compte_code);
+  if(compte){ el.querySelector('.lmCompte').value=compte.id; el.querySelector('.lmCompteText').value=compteLabel(compte.id); }
+  else if(l.compte_code) el.querySelector('.lmCompteText').value=l.compte_code;
+  if(MODELE_FORM_CATEGORIE==='document'){
+    el.querySelector('.lmType').value=l.type_ligne || 'charge';
+    changeTypeLigneModele(el.querySelector('.lmType'));
+    el.querySelector('.lmDesignation').value=l.designation || '';
+    el.querySelector('.lmRef').value=l.reference || '';
+    if(l.produit_id && byId('compta_produits',l.produit_id)){
+      const p=byId('compta_produits',l.produit_id);
+      el.querySelector('.lmProduit').value=p.id;
+      el.querySelector('.lmProduitText').value=(p.reference||'')+' - '+(p.designation||'');
+    }
+    if(l.depot_id) el.querySelector('.lmDepot').value=l.depot_id;
+    el.querySelector('.lmQte').value=(l.quantite===null || l.quantite===undefined || l.quantite==='') ? 1 : l.quantite;
+    el.querySelector('.lmPrix').value=(l.prix_unitaire_ht===null || l.prix_unitaire_ht===undefined) ? '' : l.prix_unitaire_ht;
+    el.querySelector('.lmTva').value=(l.taux_tva===null || l.taux_tva===undefined) ? '' : l.taux_tva;
+  }else{
+    if(l.tiers_id) el.querySelector('.lmTiers').value=l.tiers_id;
+    el.querySelector('.lmLibelle').value=l.libelle || '';
+    el.querySelector('.lmSens').value=l.sens==='credit' ? 'credit' : 'debit';
+    el.querySelector('.lmMode').value=l.mode_montant || 'saisie';
+    changeModeLigneModele(el.querySelector('.lmMode'));
+    el.querySelector('.lmMontant').value=(l.montant===null || l.montant===undefined) ? '' : l.montant;
+    el.querySelector('.lmBase').value=l.base_ligne || '';
+    el.querySelector('.lmTaux').value=(l.taux===null || l.taux===undefined) ? '' : l.taux;
+    el.querySelector('.lmTresorerie').value=l.tresorerie ? 'banque' : '';
+  }
+}
+function changeTypeLigneModele(sel){
+  const box=sel.closest('.ligneModele');
+  box.querySelector('.lmProduitWrap').classList.toggle('hidden', !(sel.value==='produit' || sel.value==='service'));
+  box.querySelector('.lmDepotWrap').classList.toggle('hidden', sel.value!=='produit');
+}
+function changeModeLigneModele(sel){
+  const box=sel.closest('.ligneModele');
+  box.querySelector('.lmMontantWrap').classList.toggle('hidden', sel.value!=='fixe');
+  box.querySelector('.lmBaseWrap').classList.toggle('hidden', sel.value!=='pourcentage');
+  box.querySelector('.lmTauxWrap').classList.toggle('hidden', sel.value!=='pourcentage');
+}
+function searchCompteModele(inp){
+  const box=inp.closest('.ligneModele');
+  const res=box.querySelector('.compteResults');
+  const q=inp.value.trim().toLowerCase();
+  box.querySelector('.lmCompte').value='';
+  if(!q){ res.innerHTML=''; return; }
+  const list=rows('compta_comptes').slice()
+    .sort((a,b)=>String(a.code).localeCompare(String(b.code)))
+    .filter(c=>String(c.code).toLowerCase().includes(q) || String(c.libelle).toLowerCase().includes(q))
+    .slice(0,12);
+  res.innerHTML=list.length
+    ? list.map(c=>'<button type="button" class="btn2" style="display:block;width:100%;text-align:left;margin-top:4px" data-id="'+esc(c.id)+'" data-label="'+esc(c.code+' — '+c.libelle)+'" onclick="chooseCompteModele(this)">'+esc(c.code+' — '+c.libelle)+'</button>').join('')
+    : '<div class="small" style="padding:8px">Aucun compte trouvé</div>';
+}
+function chooseCompteModele(btn){
+  const box=btn.closest('.ligneModele');
+  box.querySelector('.lmCompte').value=btn.dataset.id;
+  box.querySelector('.lmCompteText').value=btn.dataset.label;
+  box.querySelector('.compteResults').innerHTML='';
+}
+function resolveCompteModele(el){
+  const hidden=el.querySelector('.lmCompte').value;
+  if(hidden) return hidden;
+  const txt=el.querySelector('.lmCompteText').value.trim().toLowerCase();
+  if(!txt) return '';
+  const code=txt.split('—')[0].trim();
+  const found=rows('compta_comptes').find(c=>
+    String(c.code).toLowerCase()===code || String(c.code+' — '+c.libelle).toLowerCase()===txt);
+  return found ? found.id : '';
+}
+function searchProduitModele(inp,keepSelection){
+  const box=inp.closest('.ligneModele');
+  const res=box.querySelector('.produitResults');
+  if(!keepSelection) box.querySelector('.lmProduit').value='';
+  else if(box.querySelector('.lmProduit').value){ res.innerHTML=''; return; }
+  const q=inp.value.trim().toLowerCase();
+  const list=rows('compta_produits').filter(p=>p.actif!==false).slice()
+    .sort((a,b)=>String(a.reference||'').localeCompare(String(b.reference||'')))
+    .filter(p=>!q || [p.reference,p.designation,p.categorie].join(' ').toLowerCase().includes(q))
+    .slice(0,12);
+  res.innerHTML=list.length
+    ? list.map(p=>'<button type="button" class="btn2" style="display:block;width:100%;text-align:left;margin-top:4px" data-id="'+esc(p.id)+'" onclick="chooseProduitModele(this)">'+esc((p.reference||'')+' - '+(p.designation||'')+(p.categorie?' ('+p.categorie+')':''))+'</button>').join('')
+    : '<div class="small" style="padding:8px">Aucun produit trouvé</div>';
+}
+function chooseProduitModele(btn){
+  const box=btn.closest('.ligneModele');
+  const p=byId('compta_produits',btn.dataset.id);
+  if(!p) return;
+  box.querySelector('.lmProduit').value=p.id;
+  box.querySelector('.lmProduitText').value=(p.reference||'')+' - '+(p.designation||'');
+  box.querySelector('.produitResults').innerHTML='';
+  box.querySelector('.lmRef').value=p.reference || '';
+  box.querySelector('.lmDesignation').value=p.designation || '';
+  const typeSel=box.querySelector('.lmType');
+  typeSel.value=p.categorie==='service' ? 'service' : 'produit';
+  changeTypeLigneModele(typeSel);
+  if(p.taux_tva_defaut!==null && p.taux_tva_defaut!==undefined && p.taux_tva_defaut!=='')
+    box.querySelector('.lmTva').value=p.taux_tva_defaut;
+  const typeDoc=$('mfType') ? $('mfType').value : 'facture_vente';
+  const compteId=typeDoc==='facture_achat' ? p.compte_achat_id : p.compte_vente_id;
+  if(compteId){ box.querySelector('.lmCompte').value=compteId; box.querySelector('.lmCompteText').value=compteLabel(compteId); }
+  if(typeDoc!=='facture_achat' && num(p.prix_vente_ht_defaut)>0)
+    box.querySelector('.lmPrix').value=p.prix_vente_ht_defaut;
+}
+function resolveProduitModele(el){
+  const hidden=el.querySelector('.lmProduit').value;
+  if(hidden) return hidden;
+  const txt=el.querySelector('.lmProduitText').value.trim().toLowerCase();
+  if(!txt) return '';
+  const found=rows('compta_produits').find(p=>
+    String(p.reference||'').toLowerCase()===txt ||
+    String((p.reference||'')+' - '+(p.designation||'')).toLowerCase()===txt);
+  return found ? found.id : '';
+}
+async function saveModeleEditeur(btn){
+  if(!requireOnline('Enregistrer un modèle')) return;
+  const nom=$('mfNom').value.trim();
+  if(!nom){ msg('mfMsg','Entrez le nom du modèle.','err'); return; }
+  const isDoc=MODELE_FORM_CATEGORIE==='document';
+  const lignes=[]; let erreur='';
+  document.querySelectorAll('#mfLignes .ligneModele').forEach((el,idx)=>{
+    if(erreur) return;
+    const compteId=resolveCompteModele(el);
+    const compteCode=compteId ? compteCodeOf(compteId)
+      : (el.querySelector('.lmCompteText').value.trim().split('—')[0].trim() || null);
+    if(isDoc){
+      const designation=el.querySelector('.lmDesignation').value.trim();
+      const typeLigne=el.querySelector('.lmType').value;
+      const produitId=resolveProduitModele(el);
+      if(!designation && !compteCode && !produitId) return;
+      if(!designation) erreur='Ligne '+(idx+1)+' : désignation obligatoire.';
+      else if(!compteCode) erreur='Ligne '+(idx+1)+' : choisissez un compte.';
+      else if(typeLigne==='produit' && !produitId) erreur='Ligne '+(idx+1)+' : choisissez le produit dans la liste.';
+      else if(typeLigne==='produit' && !el.querySelector('.lmDepot').value) erreur='Ligne '+(idx+1)+' : choisissez un dépôt.';
+      else if($('mfType').value==='facture_vente' && (typeLigne==='charge' || typeLigne==='immobilisation'))
+        erreur='Ligne '+(idx+1)+' : Charge et Immobilisation sont interdites en facture vente.';
+      else if(num(el.querySelector('.lmQte').value)<=0) erreur='Ligne '+(idx+1)+' : quantité invalide.';
+      if(erreur) return;
+      lignes.push({
+        type_ligne:typeLigne, produit_id:produitId || null,
+        reference:el.querySelector('.lmRef').value.trim() || null,
+        designation:designation,
+        depot_id:typeLigne==='produit' ? (el.querySelector('.lmDepot').value || null) : null,
+        compte_id:compteId || null, compte_code:compteCode,
+        quantite:num(el.querySelector('.lmQte').value) || 1,
+        prix_unitaire_ht:el.querySelector('.lmPrix').value==='' ? null : num(el.querySelector('.lmPrix').value),
+        taux_tva:el.querySelector('.lmTva').value==='' ? null : num(el.querySelector('.lmTva').value)
+      });
+    }else{
+      const libelle=el.querySelector('.lmLibelle').value.trim();
+      const mode=el.querySelector('.lmMode').value;
+      const tresorerie=el.querySelector('.lmTresorerie').value || null;
+      if(!compteCode && !libelle && !tresorerie) return;
+      if(!compteCode && !tresorerie) erreur='Ligne '+(idx+1)+' : choisissez un compte.';
+      else if(mode==='fixe' && num(el.querySelector('.lmMontant').value)<=0) erreur='Ligne '+(idx+1)+' : montant fixe obligatoire.';
+      else if(mode==='pourcentage' && (!num(el.querySelector('.lmBase').value) || num(el.querySelector('.lmBase').value)===idx+1))
+        erreur='Ligne '+(idx+1)+' : ligne de base invalide pour le pourcentage.';
+      else if(mode==='pourcentage' && num(el.querySelector('.lmTaux').value)<=0) erreur='Ligne '+(idx+1)+' : taux % obligatoire.';
+      if(erreur) return;
+      const tiersId=el.querySelector('.lmTiers').value || null;
+      lignes.push({
+        compte_id:compteId || null,
+        compte_code:compteCode || (tresorerie==='caisse' ? '51610001' : '51410001'),
+        tiers_id:tiersId, tiers_nom:tiersId ? tiersLabel(tiersId) : null,
+        libelle:libelle || $('mfLibelle').value.trim() || nom,
+        sens:el.querySelector('.lmSens').value,
+        mode_montant:mode,
+        base_ligne:mode==='pourcentage' ? num(el.querySelector('.lmBase').value) : null,
+        taux:mode==='pourcentage' ? num(el.querySelector('.lmTaux').value) : null,
+        tresorerie:tresorerie,
+        montant:mode==='fixe' ? num(el.querySelector('.lmMontant').value) : null
+      });
+    }
+  });
+  if(erreur){ msg('mfMsg',erreur,'err'); return; }
+  if(lignes.length<(isDoc?1:2)){
+    msg('mfMsg',isDoc?'Il faut au moins une ligne.':'Il faut au moins deux lignes.','err'); return;
+  }
+  if(!isDoc && lignes.some(l=>l.mode_montant==='pourcentage' && l.base_ligne>lignes.length)){
+    msg('mfMsg','La ligne de base du pourcentage dépasse le nombre de lignes.','err'); return;
+  }
+  const tiers=isDoc && $('mfTiers').value ? byId('compta_tiers',$('mfTiers').value) : null;
+  const payload=isDoc ? {
+    nom:nom, categorie:'document', type_document:$('mfType').value, journal_code:null,
+    tiers_id:tiers ? tiers.id : null, tiers_nom:tiers ? tiers.nom : null, libelle:null,
+    tva_principale:$('mfTvaPrincipal').value==='' ? null : num($('mfTvaPrincipal').value),
+    appliquer_droit_timbre:!!$('mfTimbre').checked, lignes:lignes, actif:true
+  } : {
+    nom:nom, categorie:'ecriture', type_document:null, journal_code:$('mfJournal').value,
+    tiers_id:null, tiers_nom:null, libelle:$('mfLibelle').value.trim() || nom,
+    tva_principale:null, appliquer_droit_timbre:false, lignes:lignes, actif:true
+  };
+  let target=MODELE_FORM_ID ? byId('compta_modeles',MODELE_FORM_ID) : null;
+  if(!target){
+    const existant=modelesListe(payload.categorie,true)
+      .find(m=>journalNorm(m.nom)===journalNorm(nom));
+    if(existant){
+      if(!confirm('Un modèle « '+existant.nom+' » existe déjà. Le remplacer ?')) return;
+      target=existant;
+    }
+  }
+  if(btn){ btn.disabled=true; btn.textContent='Enregistrement...'; }
+  try{
+    let res;
+    if(target){
+      payload.ordre=num(target.ordre);
+      res=await apiWrite('PATCH','compta_modeles',payload,'id=eq.'+encodeURIComponent(target.id));
+    }else{
+      payload.ordre=modelesListe(payload.categorie,true).length*10+10;
+      res=await apiWrite('POST','compta_modeles',payload);
+    }
+    const row=Array.isArray(res) ? res[0] : res;
+    upsertModeleLocal(row || Object.assign({},target || {},payload));
+    MODELE_FORM_OPEN=false; MODELE_FORM_ID=null; MODELE_EDIT_ID=null;
+    refreshModeleSelectors();
+    msg('modelesMsg','Modèle enregistré : '+nom+' ('+lignes.length+' ligne(s)).','ok');
+  }catch(e){
+    msg('mfMsg','Modèle non enregistré : '+e.message,'err');
+    if(btn){ btn.disabled=false; btn.textContent='Enregistrer le modèle'; }
+  }
+}
+
 function utiliserModele(id){
   const m=byId('compta_modeles',id);
   if(!m) return;
@@ -5063,10 +5437,7 @@ function utiliserModele(id){
 function modifierModele(id){
   const m=byId('compta_modeles',id);
   if(!m) return;
-  MODELE_EDIT_ID=m.id;
-  utiliserModele(id);
-  const msgId=m.categorie==='document' ? 'docMsg' : 'saisieMsg';
-  msg(msgId,'Modification du modèle « '+m.nom+' » : changez les lignes, puis cliquez « Enregistrer comme modèle » pour mettre à jour.','warn');
+  ouvrirEditeurModele(m.categorie,m.id);
 }
 async function dupliquerModele(id){
   if(!requireOnline('Dupliquer un modèle')) return;
